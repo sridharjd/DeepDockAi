@@ -2,7 +2,7 @@
 import React from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Atom, Database, CheckCircle, Molecule } from 'lucide-react';
+import { Atom, Database, CheckCircle, Beaker } from 'lucide-react';
 import LigandModule from '@/components/LigandModule';
 
 const LigandPreparation = () => {
@@ -38,7 +38,7 @@ const LigandPreparation = () => {
               PubChem Integration
             </Badge>
             <Badge variant="secondary" className="bg-purple-100 text-purple-700">
-              <Molecule className="h-3 w-3 mr-1" />
+              <Beaker className="h-3 w-3 mr-1" />
               SMILES Support
             </Badge>
             <Badge variant="secondary" className="bg-green-100 text-green-700">
