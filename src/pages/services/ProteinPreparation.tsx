@@ -1,71 +1,83 @@
 
 import React from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Dna, Database, CheckCircle, ArrowRight } from 'lucide-react';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import ProteinModule from '@/components/ProteinModule';
+import ProteinUploadForm from '@/components/ProteinUploadForm';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dna } from 'lucide-react';
 
 const ProteinPreparation = () => {
-  const features = [
-    'Fetch structures from RCSB PDB',
-    'Remove water molecules',
-    'Add hydrogens automatically',
-    'Assign partial charges',
-    'Detect binding pockets',
-    'Export to PDBQT format'
-  ];
-
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-teal-50">
       <div className="container mx-auto px-6 py-8">
-        {/* Header */}
-        <div className="mb-8">
-          <div className="flex items-center space-x-3 mb-4">
-            <div className="bg-gradient-to-br from-blue-600 to-teal-600 p-3 rounded-xl">
-              <Dna className="h-8 w-8 text-white" />
+        <div className="max-w-6xl mx-auto">
+          {/* Header */}
+          <div className="text-center mb-8">
+            <div className="flex items-center justify-center space-x-3 mb-4">
+              <div className="bg-gradient-to-br from-teal-600 to-blue-600 p-3 rounded-xl">
+                <Dna className="h-8 w-8 text-white" />
+              </div>
+              <div>
+                <h1 className="text-3xl font-bold bg-gradient-to-r from-teal-600 to-blue-600 bg-clip-text text-transparent">
+                  Protein Preparation
+                </h1>
+              </div>
             </div>
-            <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-600 to-teal-600 bg-clip-text text-transparent">
-                Protein Preparation Service
-              </h1>
-              <p className="text-slate-600">Automated protein structure preparation for molecular docking</p>
-            </div>
+            <p className="text-slate-600 text-lg">
+              Prepare protein structures for molecular docking experiments
+            </p>
           </div>
-          
-          <div className="flex items-center space-x-2 mb-6">
-            <Badge variant="secondary" className="bg-blue-100 text-blue-700">
-              <Database className="h-3 w-3 mr-1" />
-              RCSB PDB Integration
-            </Badge>
-            <Badge variant="secondary" className="bg-green-100 text-green-700">
-              <CheckCircle className="h-3 w-3 mr-1" />
-              Automated Processing
-            </Badge>
-          </div>
+
+          <Tabs defaultValue="upload" className="space-y-6">
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="upload">Upload & Manage</TabsTrigger>
+              <TabsTrigger value="prepare">Prepare Structures</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="upload" className="space-y-6">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <ProteinUploadForm />
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Quick Start Guide</CardTitle>
+                    <CardDescription>
+                      Follow these steps to prepare your protein structures
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    <div className="space-y-3">
+                      <div className="flex items-start space-x-3">
+                        <div className="bg-teal-100 text-teal-700 rounded-full w-6 h-6 flex items-center justify-center text-sm font-bold">1</div>
+                        <div>
+                          <h4 className="font-medium">Upload Structure</h4>
+                          <p className="text-sm text-gray-600">Upload PDB, PDBQT, or MOL2 files</p>
+                        </div>
+                      </div>
+                      <div className="flex items-start space-x-3">
+                        <div className="bg-teal-100 text-teal-700 rounded-full w-6 h-6 flex items-center justify-center text-sm font-bold">2</div>
+                        <div>
+                          <h4 className="font-medium">Configure Settings</h4>
+                          <p className="text-sm text-gray-600">Set preparation parameters</p>
+                        </div>
+                      </div>
+                      <div className="flex items-start space-x-3">
+                        <div className="bg-teal-100 text-teal-700 rounded-full w-6 h-6 flex items-center justify-center text-sm font-bold">3</div>
+                        <div>
+                          <h4 className="font-medium">Process Structure</h4>
+                          <p className="text-sm text-gray-600">Clean and optimize for docking</p>
+                        </div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+            </TabsContent>
+
+            <TabsContent value="prepare">
+              <ProteinModule />
+            </TabsContent>
+          </Tabs>
         </div>
-
-        {/* Features Overview */}
-        <Card className="mb-8 border-0 bg-white/60 backdrop-blur-sm">
-          <CardHeader>
-            <CardTitle>Service Features</CardTitle>
-            <CardDescription>
-              Comprehensive protein preparation pipeline for molecular docking studies
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {features.map((feature, index) => (
-                <div key={index} className="flex items-center space-x-2">
-                  <CheckCircle className="h-4 w-4 text-green-600" />
-                  <span className="text-sm text-slate-700">{feature}</span>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Main Module */}
-        <ProteinModule />
       </div>
     </div>
   );

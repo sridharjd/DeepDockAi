@@ -1,152 +1,124 @@
 
 import React from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Users, Server, Database, Activity, Settings, AlertTriangle } from 'lucide-react';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import DashboardStats from '@/components/DashboardStats';
+import OrganizationManager from '@/components/OrganizationManager';
+import JobMonitor from '@/components/JobMonitor';
+import { BarChart3, Users, Activity, Settings } from 'lucide-react';
 
 const AdminDashboard = () => {
-  const systemStats = [
-    {
-      title: 'Active Users',
-      value: '2,847',
-      change: '+12%',
-      icon: Users,
-      color: 'blue',
-    },
-    {
-      title: 'Server Load',
-      value: '67%',
-      change: '+3%',
-      icon: Server,
-      color: 'orange',
-    },
-    {
-      title: 'Database Size',
-      value: '1.2 TB',
-      change: '+5%',
-      icon: Database,
-      color: 'green',
-    },
-    {
-      title: 'Active Jobs',
-      value: '156',
-      change: '-8%',
-      icon: Activity,
-      color: 'purple',
-    },
-  ];
-
-  const recentAlerts = [
-    { type: 'warning', message: 'High memory usage on server-02', time: '5 minutes ago' },
-    { type: 'info', message: 'Scheduled maintenance completed', time: '2 hours ago' },
-    { type: 'error', message: 'Database connection timeout', time: '4 hours ago' },
-  ];
-
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-teal-50">
       <div className="container mx-auto px-6 py-8">
-        {/* Header */}
-        <div className="mb-8">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              <div className="bg-gradient-to-br from-red-600 to-orange-600 p-3 rounded-xl">
-                <Settings className="h-8 w-8 text-white" />
-              </div>
-              <div>
-                <h1 className="text-3xl font-bold bg-gradient-to-r from-red-600 to-orange-600 bg-clip-text text-transparent">
-                  Admin Dashboard
-                </h1>
-                <p className="text-slate-600">System monitoring and management</p>
-              </div>
-            </div>
-            <Badge variant="secondary" className="bg-red-100 text-red-700">
-              Administrator
-            </Badge>
+        <div className="max-w-6xl mx-auto">
+          {/* Header */}
+          <div className="mb-8">
+            <h1 className="text-3xl font-bold text-gray-900 mb-2">Dashboard</h1>
+            <p className="text-gray-600">Monitor your molecular docking projects and team collaboration</p>
           </div>
-        </div>
 
-        {/* System Stats */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-          {systemStats.map((stat, index) => (
-            <Card key={index} className="border-0 bg-white/60 backdrop-blur-sm">
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-slate-600">{stat.title}</p>
-                    <p className="text-2xl font-bold text-slate-900">{stat.value}</p>
-                    <p className={`text-sm ${stat.change.startsWith('+') ? 'text-green-600' : 'text-red-600'}`}>
-                      {stat.change} from last hour
-                    </p>
-                  </div>
-                  <div className={`p-3 rounded-lg bg-${stat.color}-100`}>
-                    <stat.icon className={`h-6 w-6 text-${stat.color}-600`} />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+          {/* Stats Overview */}
+          <div className="mb-8">
+            <DashboardStats />
+          </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-          {/* Recent Alerts */}
-          <Card className="border-0 bg-white/60 backdrop-blur-sm">
-            <CardHeader>
-              <CardTitle className="flex items-center">
-                <AlertTriangle className="h-5 w-5 mr-2 text-orange-600" />
-                Recent Alerts
-              </CardTitle>
-              <CardDescription>
-                System notifications and warnings
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-4">
-                {recentAlerts.map((alert, index) => (
-                  <div key={index} className="flex items-start space-x-3 p-3 rounded-lg bg-slate-50">
-                    <div className={`w-3 h-3 rounded-full mt-1.5 ${
-                      alert.type === 'error' ? 'bg-red-500' :
-                      alert.type === 'warning' ? 'bg-orange-500' : 'bg-blue-500'
-                    }`} />
-                    <div className="flex-1">
-                      <p className="text-sm font-medium text-slate-800">{alert.message}</p>
-                      <p className="text-xs text-slate-500">{alert.time}</p>
+          <Tabs defaultValue="overview" className="space-y-6">
+            <TabsList className="grid w-full grid-cols-4">
+              <TabsTrigger value="overview" className="flex items-center">
+                <BarChart3 className="h-4 w-4 mr-2" />
+                Overview
+              </TabsTrigger>
+              <TabsTrigger value="jobs" className="flex items-center">
+                <Activity className="h-4 w-4 mr-2" />
+                Jobs
+              </TabsTrigger>
+              <TabsTrigger value="organizations" className="flex items-center">
+                <Users className="h-4 w-4 mr-2" />
+                Organizations
+              </TabsTrigger>
+              <TabsTrigger value="settings" className="flex items-center">
+                <Settings className="h-4 w-4 mr-2" />
+                Settings
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="overview" className="space-y-6">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Recent Activity</CardTitle>
+                    <CardDescription>Your latest molecular docking activities</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="space-y-3">
+                      <div className="flex items-center space-x-3 p-3 bg-gray-50 rounded-lg">
+                        <div className="bg-blue-100 p-2 rounded-full">
+                          <Activity className="h-4 w-4 text-blue-600" />
+                        </div>
+                        <div>
+                          <p className="font-medium">Docking job completed</p>
+                          <p className="text-sm text-gray-500">2 hours ago</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center space-x-3 p-3 bg-gray-50 rounded-lg">
+                        <div className="bg-green-100 p-2 rounded-full">
+                          <Users className="h-4 w-4 text-green-600" />
+                        </div>
+                        <div>
+                          <p className="font-medium">New team member added</p>
+                          <p className="text-sm text-gray-500">1 day ago</p>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
+                  </CardContent>
+                </Card>
 
-          {/* Quick Actions */}
-          <Card className="border-0 bg-white/60 backdrop-blur-sm">
-            <CardHeader>
-              <CardTitle>Quick Actions</CardTitle>
-              <CardDescription>
-                Common administrative tasks
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="grid grid-cols-2 gap-3">
-                <Button variant="outline" className="h-auto py-4 flex flex-col">
-                  <Users className="h-6 w-6 mb-2 text-blue-600" />
-                  <span className="text-sm">Manage Users</span>
-                </Button>
-                <Button variant="outline" className="h-auto py-4 flex flex-col">
-                  <Server className="h-6 w-6 mb-2 text-green-600" />
-                  <span className="text-sm">Server Status</span>
-                </Button>
-                <Button variant="outline" className="h-auto py-4 flex flex-col">
-                  <Database className="h-6 w-6 mb-2 text-purple-600" />
-                  <span className="text-sm">Database</span>
-                </Button>
-                <Button variant="outline" className="h-auto py-4 flex flex-col">
-                  <Settings className="h-6 w-6 mb-2 text-orange-600" />
-                  <span className="text-sm">System Config</span>
-                </Button>
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Quick Actions</CardTitle>
+                    <CardDescription>Frequently used features</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="grid grid-cols-2 gap-3">
+                      <a href="/services/protein-preparation" className="p-3 border rounded-lg hover:bg-gray-50 text-center">
+                        <div className="text-sm font-medium">Upload Protein</div>
+                      </a>
+                      <a href="/services/ligand-preparation" className="p-3 border rounded-lg hover:bg-gray-50 text-center">
+                        <div className="text-sm font-medium">Add Ligand</div>
+                      </a>
+                      <a href="/services/docking" className="p-3 border rounded-lg hover:bg-gray-50 text-center">
+                        <div className="text-sm font-medium">Start Docking</div>
+                      </a>
+                      <div className="p-3 border rounded-lg hover:bg-gray-50 text-center cursor-pointer">
+                        <div className="text-sm font-medium">View Results</div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
               </div>
-            </CardContent>
-          </Card>
+            </TabsContent>
+
+            <TabsContent value="jobs">
+              <JobMonitor />
+            </TabsContent>
+
+            <TabsContent value="organizations">
+              <OrganizationManager />
+            </TabsContent>
+
+            <TabsContent value="settings">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Account Settings</CardTitle>
+                  <CardDescription>Manage your account preferences</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-gray-500">Settings panel coming soon...</p>
+                </CardContent>
+              </Card>
+            </TabsContent>
+          </Tabs>
         </div>
       </div>
     </div>

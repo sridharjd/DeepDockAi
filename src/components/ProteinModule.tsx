@@ -1,4 +1,3 @@
-
 import React, { useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -6,12 +5,44 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Upload, Dna, Search, Download, Eye } from 'lucide-react';
+import { Upload, Dna, Search, Download, Eye, Loader2 } from 'lucide-react';
 import FileUploader from '@/components/FileUploader';
 import ProteinTable from '@/components/ProteinTable';
+import { useProteins, useCreateProtein } from '@/hooks/useProteins';
 
 const ProteinModule = () => {
   const [pdbId, setPdbId] = useState('');
+  const [fetching, setFetching] = useState(false);
+  
+  const { data: proteins, isLoading } = useProteins();
+  const createProtein = useCreateProtein();
+
+  const handleFetchFromPDB = async () => {
+    if (!pdbId.trim()) return;
+    
+    setFetching(true);
+    try {
+      // Simulate fetching from PDB
+      await createProtein.mutateAsync({
+        name: `PDB Structure ${pdbId.toUpperCase()}`,
+        pdb_id: pdbId.toUpperCase(),
+        description: `Fetched from RCSB PDB: ${pdbId.toUpperCase()}`,
+        preparation_status: 'pending',
+        preparation_settings: {
+          remove_water: true,
+          add_hydrogens: true,
+          assign_charges: true,
+          output_format: 'pdbqt'
+        },
+      });
+      
+      setPdbId('');
+    } catch (error) {
+      console.error('Error fetching from PDB:', error);
+    } finally {
+      setFetching(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -50,9 +81,22 @@ const ProteinModule = () => {
                         />
                       </div>
                       <div className="flex items-end">
-                        <Button className="w-full bg-teal-600 hover:bg-teal-700">
-                          <Search className="h-4 w-4 mr-2" />
-                          Fetch from PDB
+                        <Button 
+                          className="w-full bg-teal-600 hover:bg-teal-700"
+                          onClick={handleFetchFromPDB}
+                          disabled={fetching || !pdbId.trim()}
+                        >
+                          {fetching ? (
+                            <>
+                              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                              Fetching...
+                            </>
+                          ) : (
+                            <>
+                              <Search className="h-4 w-4 mr-2" />
+                              Fetch from PDB
+                            </>
+                          )}
                         </Button>
                       </div>
                     </div>
@@ -70,18 +114,53 @@ const ProteinModule = () => {
                 </TabsContent>
 
                 <TabsContent value="prepare" className="space-y-4">
-                  <div className="text-center py-8">
-                    <Dna className="h-16 w-16 text-teal-300 mx-auto mb-4" />
-                    <h3 className="text-lg font-semibold text-slate-700 mb-2">Structure Preparation</h3>
-                    <p className="text-slate-500 mb-4">Fetch a protein structure to begin preparation</p>
-                    <Button variant="outline" disabled>
-                      Start Preparation
-                    </Button>
-                  </div>
+                  {proteins && proteins.length > 0 ? (
+                    <div className="space-y-4">
+                      <div className="text-sm text-gray-600 mb-4">
+                        Select proteins to prepare for docking. Preparation includes removing water molecules, adding hydrogens, and assigning partial charges.
+                      </div>
+                      <div className="space-y-2">
+                        {proteins.slice(0, 3).map((protein) => (
+                          <div key={protein.id} className="flex items-center justify-between p-3 border rounded-lg">
+                            <div>
+                              <span className="font-medium">{protein.name}</span>
+                              {protein.pdb_id && (
+                                <Badge variant="outline" className="ml-2">{protein.pdb_id}</Badge>
+                              )}
+                            </div>
+                            <Badge className={
+                              protein.preparation_status === 'completed' ? 'bg-green-100 text-green-800' :
+                              protein.preparation_status === 'processing' ? 'bg-blue-100 text-blue-800' :
+                              protein.preparation_status === 'failed' ? 'bg-red-100 text-red-800' :
+                              'bg-yellow-100 text-yellow-800'
+                            }>
+                              {protein.preparation_status}
+                            </Badge>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-center py-8">
+                      <Dna className="h-16 w-16 text-teal-300 mx-auto mb-4" />
+                      <h3 className="text-lg font-semibold text-slate-700 mb-2">Structure Preparation</h3>
+                      <p className="text-slate-500 mb-4">Fetch a protein structure to begin preparation</p>
+                      <Button variant="outline" disabled>
+                        Start Preparation
+                      </Button>
+                    </div>
+                  )}
                 </TabsContent>
 
                 <TabsContent value="results" className="space-y-4">
-                  <ProteinTable />
+                  {isLoading ? (
+                    <div className="text-center py-8">
+                      <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4" />
+                      <p>Loading proteins...</p>
+                    </div>
+                  ) : (
+                    <ProteinTable />
+                  )}
                 </TabsContent>
               </Tabs>
             </CardContent>

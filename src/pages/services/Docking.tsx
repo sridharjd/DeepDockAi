@@ -1,116 +1,117 @@
 
 import React from 'react';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import JobCreationForm from '@/components/JobCreationForm';
+import JobMonitor from '@/components/JobMonitor';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Search, Zap, CheckCircle, AlertCircle, Clock } from 'lucide-react';
+import { Atom, Zap, Target, Activity } from 'lucide-react';
 
 const Docking = () => {
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-teal-50">
       <div className="container mx-auto px-6 py-8">
-        {/* Header */}
-        <div className="mb-8">
-          <div className="flex items-center space-x-3 mb-4">
-            <div className="bg-gradient-to-br from-purple-600 to-pink-600 p-3 rounded-xl">
-              <Search className="h-8 w-8 text-white" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-purple-600 to-pink-600 bg-clip-text text-transparent">
-                Molecular Docking Service
-              </h1>
-              <p className="text-slate-600">AutoDock Vina integration for virtual screening</p>
-            </div>
-          </div>
-          
-          <div className="flex items-center space-x-2 mb-6">
-            <Badge variant="secondary" className="bg-purple-100 text-purple-700">
-              <Zap className="h-3 w-3 mr-1" />
-              AutoDock Vina
-            </Badge>
-            <Badge variant="secondary" className="bg-orange-100 text-orange-700">
-              <Clock className="h-3 w-3 mr-1" />
-              Coming Soon
-            </Badge>
-          </div>
-        </div>
-
-        {/* Service Status */}
-        <Card className="mb-8 border-0 bg-gradient-to-r from-purple-600 to-pink-600 text-white">
-          <CardContent className="p-8">
-            <div className="flex items-center justify-between">
+        <div className="max-w-6xl mx-auto">
+          {/* Header */}
+          <div className="text-center mb-8">
+            <div className="flex items-center justify-center space-x-3 mb-4">
+              <div className="bg-gradient-to-br from-blue-600 to-purple-600 p-3 rounded-xl">
+                <Atom className="h-8 w-8 text-white" />
+              </div>
               <div>
-                <h2 className="text-2xl font-bold mb-2">Docking Engine Integration</h2>
-                <p className="text-purple-100 mb-4 max-w-2xl">
-                  Our molecular docking service is currently in development. This module will provide 
-                  automated virtual screening using AutoDock Vina for high-throughput drug discovery.
-                </p>
-                <div className="flex space-x-4">
-                  <Button variant="secondary" className="bg-white text-purple-600 hover:bg-purple-50" disabled>
-                    <AlertCircle className="h-4 w-4 mr-2" />
-                    In Development
-                  </Button>
-                </div>
-              </div>
-              <div className="hidden lg:block">
-                <div className="relative">
-                  <div className="w-32 h-32 bg-white/20 rounded-full flex items-center justify-center">
-                    <Search className="h-16 w-16 text-white" />
-                  </div>
-                </div>
+                <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
+                  Molecular Docking
+                </h1>
               </div>
             </div>
-          </CardContent>
-        </Card>
+            <p className="text-slate-600 text-lg">
+              High-performance molecular docking with AutoDock Vina integration
+            </p>
+          </div>
 
-        {/* Planned Features */}
-        <Card className="border-0 bg-white/60 backdrop-blur-sm">
-          <CardHeader>
-            <CardTitle>Planned Features</CardTitle>
-            <CardDescription>
-              Advanced molecular docking capabilities coming in Phase 2
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-4">
-                <h3 className="font-semibold text-slate-700">Docking Engines</h3>
-                <div className="space-y-2">
-                  <div className="flex items-center space-x-2">
-                    <CheckCircle className="h-4 w-4 text-green-600" />
-                    <span className="text-sm text-slate-700">AutoDock Vina integration</span>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <CheckCircle className="h-4 w-4 text-green-600" />
-                    <span className="text-sm text-slate-700">Smina support</span>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <CheckCircle className="h-4 w-4 text-green-600" />
-                    <span className="text-sm text-slate-700">Custom scoring functions</span>
-                  </div>
-                </div>
+          {/* Features Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+            <Card className="border-0 bg-white/60 backdrop-blur-sm">
+              <CardContent className="p-6 text-center">
+                <Zap className="h-8 w-8 text-blue-600 mx-auto mb-3" />
+                <h3 className="font-semibold mb-2">Fast Processing</h3>
+                <p className="text-sm text-gray-600">Optimized algorithms for rapid docking calculations</p>
+              </CardContent>
+            </Card>
+            <Card className="border-0 bg-white/60 backdrop-blur-sm">
+              <CardContent className="p-6 text-center">
+                <Target className="h-8 w-8 text-green-600 mx-auto mb-3" />
+                <h3 className="font-semibold mb-2">High Accuracy</h3>
+                <p className="text-sm text-gray-600">Validated binding pose predictions</p>
+              </CardContent>
+            </Card>
+            <Card className="border-0 bg-white/60 backdrop-blur-sm">
+              <CardContent className="p-6 text-center">
+                <Activity className="h-8 w-8 text-purple-600 mx-auto mb-3" />
+                <h3 className="font-semibold mb-2">Real-time Monitoring</h3>
+                <p className="text-sm text-gray-600">Track progress and view results instantly</p>
+              </CardContent>
+            </Card>
+          </div>
+
+          <Tabs defaultValue="create" className="space-y-6">
+            <TabsList className="grid w-full grid-cols-2">
+              <TabsTrigger value="create">Create Job</TabsTrigger>
+              <TabsTrigger value="monitor">Monitor Jobs</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="create" className="space-y-6">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <JobCreationForm />
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Docking Parameters</CardTitle>
+                    <CardDescription>
+                      Configure your molecular docking settings
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-4">
+                    <div className="space-y-3">
+                      <div className="border rounded-lg p-3">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="font-medium">Exhaustiveness</span>
+                          <Badge variant="secondary">Recommended: 8</Badge>
+                        </div>
+                        <p className="text-sm text-gray-600">
+                          Controls the thoroughness of the search. Higher values increase accuracy but take longer.
+                        </p>
+                      </div>
+                      
+                      <div className="border rounded-lg p-3">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="font-medium">Number of Modes</span>
+                          <Badge variant="secondary">Recommended: 9</Badge>
+                        </div>
+                        <p className="text-sm text-gray-600">
+                          Maximum number of binding modes to generate. More modes provide better coverage.
+                        </p>
+                      </div>
+                      
+                      <div className="border rounded-lg p-3">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="font-medium">Search Space</span>
+                          <Badge variant="outline">Auto-detected</Badge>
+                        </div>
+                        <p className="text-sm text-gray-600">
+                          Binding site coordinates are automatically detected from protein structure.
+                        </p>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
               </div>
-              
-              <div className="space-y-4">
-                <h3 className="font-semibold text-slate-700">Analysis Tools</h3>
-                <div className="space-y-2">
-                  <div className="flex items-center space-x-2">
-                    <CheckCircle className="h-4 w-4 text-green-600" />
-                    <span className="text-sm text-slate-700">Binding pose visualization</span>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <CheckCircle className="h-4 w-4 text-green-600" />
-                    <span className="text-sm text-slate-700">Interaction diagrams</span>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <CheckCircle className="h-4 w-4 text-green-600" />
-                    <span className="text-sm text-slate-700">Score ranking</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+            </TabsContent>
+
+            <TabsContent value="monitor">
+              <JobMonitor />
+            </TabsContent>
+          </Tabs>
+        </div>
       </div>
     </div>
   );
