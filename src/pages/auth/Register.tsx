@@ -1,11 +1,13 @@
 
 import React, { useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { UserPlus, Mail, Lock, User, Eye, EyeOff, Building } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
+import { useToast } from '@/hooks/use-toast';
 
 const Register = () => {
   const [formData, setFormData] = useState({
@@ -18,6 +20,15 @@ const Register = () => {
   });
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+
+  const { signUp, user } = useAuth();
+  const { toast } = useToast();
+
+  // If user is already logged in, redirect to dashboard
+  if (user) {
+    return <Navigate to="/" replace />;
+  }
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFormData({
@@ -26,13 +37,62 @@ const Register = () => {
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const validateForm = () => {
     if (formData.password !== formData.confirmPassword) {
-      alert('Passwords do not match!');
+      toast({
+        variant: "destructive",
+        title: "Password Mismatch",
+        description: "Passwords do not match!",
+      });
+      return false;
+    }
+
+    if (formData.password.length < 6) {
+      toast({
+        variant: "destructive",
+        title: "Weak Password",
+        description: "Password must be at least 6 characters long.",
+      });
+      return false;
+    }
+
+    return true;
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    
+    if (!validateForm()) {
       return;
     }
-    console.log('Registration attempt:', formData);
+
+    setIsLoading(true);
+
+    try {
+      const fullName = `${formData.firstName} ${formData.lastName}`.trim();
+      const { error } = await signUp(formData.email, formData.password, fullName, formData.organization);
+
+      if (error) {
+        toast({
+          variant: "destructive",
+          title: "Registration Failed",
+          description: error.message || "Failed to create account",
+        });
+      } else {
+        toast({
+          title: "Registration Successful!",
+          description: "Please check your email to verify your account.",
+        });
+      }
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Registration Failed",
+        description: "An unexpected error occurred. Please try again.",
+      });
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -71,6 +131,7 @@ const Register = () => {
                         placeholder="John"
                         className="pl-10"
                         required
+                        disabled={isLoading}
                       />
                     </div>
                   </div>
@@ -83,6 +144,7 @@ const Register = () => {
                       onChange={handleInputChange}
                       placeholder="Doe"
                       required
+                      disabled={isLoading}
                     />
                   </div>
                 </div>
@@ -100,6 +162,7 @@ const Register = () => {
                       placeholder="john.doe@university.edu"
                       className="pl-10"
                       required
+                      disabled={isLoading}
                     />
                   </div>
                 </div>
@@ -116,6 +179,7 @@ const Register = () => {
                       placeholder="University or Company"
                       className="pl-10"
                       required
+                      disabled={isLoading}
                     />
                   </div>
                 </div>
@@ -133,11 +197,13 @@ const Register = () => {
                       placeholder="Create a strong password"
                       className="pl-10 pr-10"
                       required
+                      disabled={isLoading}
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
                       className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
+                      disabled={isLoading}
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
@@ -157,11 +223,13 @@ const Register = () => {
                       placeholder="Confirm your password"
                       className="pl-10 pr-10"
                       required
+                      disabled={isLoading}
                     />
                     <button
                       type="button"
                       onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                       className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
+                      disabled={isLoading}
                     >
                       {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
@@ -169,7 +237,7 @@ const Register = () => {
                 </div>
 
                 <div className="flex items-center space-x-2">
-                  <input type="checkbox" id="terms" className="rounded" required />
+                  <input type="checkbox" id="terms" className="rounded" required disabled={isLoading} />
                   <label htmlFor="terms" className="text-sm text-slate-600">
                     I agree to the{' '}
                     <Link to="/terms" className="text-blue-600 hover:text-blue-800">
@@ -182,9 +250,18 @@ const Register = () => {
                   </label>
                 </div>
 
-                <Button type="submit" className="w-full">
-                  <UserPlus className="h-4 w-4 mr-2" />
-                  Create Account
+                <Button type="submit" className="w-full" disabled={isLoading}>
+                  {isLoading ? (
+                    <div className="flex items-center">
+                      <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
+                      Creating account...
+                    </div>
+                  ) : (
+                    <>
+                      <UserPlus className="h-4 w-4 mr-2" />
+                      Create Account
+                    </>
+                  )}
                 </Button>
               </form>
 

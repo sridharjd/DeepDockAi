@@ -11,13 +11,25 @@ import {
   NavigationMenuList,
   NavigationMenuTrigger,
 } from '@/components/ui/navigation-menu';
-import { Atom, Home, Settings, User, LogIn, UserPlus } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Atom, Home, LogIn, UserPlus, User, LogOut } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
 
 const Navigation = () => {
   const location = useLocation();
+  const { user, signOut } = useAuth();
 
   const isActive = (path: string) => {
     return location.pathname === path;
+  };
+
+  const handleSignOut = async () => {
+    await signOut();
   };
 
   return (
@@ -45,32 +57,34 @@ const Navigation = () => {
                 </Link>
               </NavigationMenuItem>
 
-              <NavigationMenuItem>
-                <NavigationMenuTrigger>Services</NavigationMenuTrigger>
-                <NavigationMenuContent>
-                  <div className="w-80 p-4">
-                    <div className="space-y-3">
-                      <Link to="/services/protein-preparation" className="block p-3 rounded-lg hover:bg-slate-50">
-                        <div className="font-medium text-slate-900">Protein Preparation</div>
-                        <div className="text-sm text-slate-600">Process and prepare protein structures from PDB</div>
-                      </Link>
-                      <Link to="/services/ligand-preparation" className="block p-3 rounded-lg hover:bg-slate-50">
-                        <div className="font-medium text-slate-900">Ligand Preparation</div>
-                        <div className="text-sm text-slate-600">Prepare small molecules from PubChem or SMILES</div>
-                      </Link>
-                      <Link to="/services/docking" className="block p-3 rounded-lg hover:bg-slate-50">
-                        <div className="font-medium text-slate-900">Molecular Docking</div>
-                        <div className="text-sm text-slate-600">AutoDock Vina integration for virtual screening</div>
-                      </Link>
+              {user && (
+                <NavigationMenuItem>
+                  <NavigationMenuTrigger>Services</NavigationMenuTrigger>
+                  <NavigationMenuContent>
+                    <div className="w-80 p-4 bg-white">
+                      <div className="space-y-3">
+                        <Link to="/services/protein-preparation" className="block p-3 rounded-lg hover:bg-slate-50">
+                          <div className="font-medium text-slate-900">Protein Preparation</div>
+                          <div className="text-sm text-slate-600">Process and prepare protein structures from PDB</div>
+                        </Link>
+                        <Link to="/services/ligand-preparation" className="block p-3 rounded-lg hover:bg-slate-50">
+                          <div className="font-medium text-slate-900">Ligand Preparation</div>
+                          <div className="text-sm text-slate-600">Prepare small molecules from PubChem or SMILES</div>
+                        </Link>
+                        <Link to="/services/docking" className="block p-3 rounded-lg hover:bg-slate-50">
+                          <div className="font-medium text-slate-900">Molecular Docking</div>
+                          <div className="text-sm text-slate-600">AutoDock Vina integration for virtual screening</div>
+                        </Link>
+                      </div>
                     </div>
-                  </div>
-                </NavigationMenuContent>
-              </NavigationMenuItem>
+                  </NavigationMenuContent>
+                </NavigationMenuItem>
+              )}
 
               <NavigationMenuItem>
                 <NavigationMenuTrigger>About</NavigationMenuTrigger>
                 <NavigationMenuContent>
-                  <div className="w-60 p-4">
+                  <div className="w-60 p-4 bg-white">
                     <div className="space-y-3">
                       <Link to="/about/team" className="block p-2 rounded-lg hover:bg-slate-50">
                         <div className="font-medium text-slate-900">Our Team</div>
@@ -95,18 +109,38 @@ const Navigation = () => {
             <Badge variant="secondary" className="bg-green-100 text-green-700 hover:bg-green-200">
               v1.0 Beta
             </Badge>
-            <Link to="/login">
-              <Button variant="outline" size="sm">
-                <LogIn className="h-4 w-4 mr-2" />
-                Login
-              </Button>
-            </Link>
-            <Link to="/register">
-              <Button size="sm">
-                <UserPlus className="h-4 w-4 mr-2" />
-                Register
-              </Button>
-            </Link>
+            
+            {user ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm">
+                    <User className="h-4 w-4 mr-2" />
+                    {user.user_metadata?.full_name || user.email}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="bg-white">
+                  <DropdownMenuItem onClick={handleSignOut}>
+                    <LogOut className="h-4 w-4 mr-2" />
+                    Sign Out
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <>
+                <Link to="/login">
+                  <Button variant="outline" size="sm">
+                    <LogIn className="h-4 w-4 mr-2" />
+                    Login
+                  </Button>
+                </Link>
+                <Link to="/register">
+                  <Button size="sm">
+                    <UserPlus className="h-4 w-4 mr-2" />
+                    Register
+                  </Button>
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </div>
