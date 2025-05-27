@@ -92,7 +92,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const token = localStorage.getItem('auth_token')
       if (token) {
-        await AuthService.signOut(token)
+        await AuthService.signOut()
       }
     } catch (error) {
       console.error('Sign out error:', error)

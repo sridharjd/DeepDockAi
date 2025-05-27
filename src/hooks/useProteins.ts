@@ -1,6 +1,6 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { mockDb } from '@/lib/mockDatabase';
+import { apiClient } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 
@@ -27,13 +27,7 @@ export const useProteins = () => {
   
   return useQuery({
     queryKey: ['proteins', user?.id],
-    queryFn: async () => {
-      if (!user) throw new Error('User not authenticated');
-      
-      // Mock implementation - return empty array for now
-      console.log('Mock: Fetching proteins for user', user.id);
-      return [];
-    },
+    queryFn: () => apiClient.getProteins(),
     enabled: !!user,
   });
 };
@@ -44,27 +38,15 @@ export const useCreateProtein = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: async (protein: Omit<Protein, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
+    mutationFn: (protein: Omit<Protein, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
       if (!user) throw new Error('User not authenticated');
-      
-      // Mock implementation
-      console.log('Mock: Creating protein', protein);
-      
-      const newProtein = {
-        id: crypto.randomUUID(),
-        ...protein,
-        created_by: user.id,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      };
-      
-      return newProtein;
+      return apiClient.createProtein(protein);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['proteins'] });
       toast({
         title: "Success",
-        description: "Protein created successfully (mock)",
+        description: "Protein created successfully",
       });
     },
     onError: (error) => {
@@ -82,23 +64,14 @@ export const useUpdateProtein = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: async ({ id, updates }: { id: string; updates: Partial<Protein> }) => {
-      // Mock implementation
-      console.log('Mock: Updating protein', { id, updates });
-      
-      const updatedProtein = {
-        id,
-        ...updates,
-        updated_at: new Date().toISOString()
-      };
-      
-      return updatedProtein;
+    mutationFn: ({ id, updates }: { id: string; updates: Partial<Protein> }) => {
+      return apiClient.updateProtein(id, updates);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['proteins'] });
       toast({
         title: "Success",
-        description: "Protein updated successfully (mock)",
+        description: "Protein updated successfully",
       });
     },
     onError: (error) => {
@@ -116,15 +89,12 @@ export const useDeleteProtein = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: async (id: string) => {
-      // Mock implementation
-      console.log('Mock: Deleting protein', id);
-    },
+    mutationFn: (id: string) => apiClient.deleteProtein(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['proteins'] });
       toast({
         title: "Success",
-        description: "Protein deleted successfully (mock)",
+        description: "Protein deleted successfully",
       });
     },
     onError: (error) => {

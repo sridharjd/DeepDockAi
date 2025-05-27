@@ -1,6 +1,6 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { mockDb } from '@/lib/mockDatabase';
+import { apiClient } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 
@@ -27,13 +27,7 @@ export const useUserOrganizations = () => {
   
   return useQuery({
     queryKey: ['user-organizations', user?.id],
-    queryFn: async () => {
-      if (!user) throw new Error('User not authenticated');
-      
-      // Mock implementation - return empty array for now
-      console.log('Mock: Fetching organizations for user', user.id);
-      return [];
-    },
+    queryFn: () => apiClient.getOrganizations(),
     enabled: !!user,
   });
 };
@@ -44,27 +38,15 @@ export const useCreateOrganization = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: async (org: Omit<Organization, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
+    mutationFn: (org: Omit<Organization, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
       if (!user) throw new Error('User not authenticated');
-      
-      // Mock implementation
-      console.log('Mock: Creating organization', org);
-      
-      const newOrg = {
-        id: crypto.randomUUID(),
-        ...org,
-        created_by: user.id,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      };
-      
-      return newOrg;
+      return apiClient.createOrganization(org);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['user-organizations'] });
       toast({
         title: "Success",
-        description: "Organization created successfully (mock)",
+        description: "Organization created successfully",
       });
     },
     onError: (error) => {

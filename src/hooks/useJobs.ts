@@ -1,6 +1,6 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { mockDb } from '@/lib/mockDatabase';
+import { apiClient } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 
@@ -31,13 +31,7 @@ export const useJobs = () => {
   
   return useQuery({
     queryKey: ['jobs', user?.id],
-    queryFn: async () => {
-      if (!user) throw new Error('User not authenticated');
-      
-      // Mock implementation - return empty array for now
-      console.log('Mock: Fetching jobs for user', user.id);
-      return [];
-    },
+    queryFn: () => apiClient.getJobs(),
     enabled: !!user,
   });
 };
@@ -48,29 +42,15 @@ export const useCreateJob = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: async (job: Omit<Job, 'id' | 'created_by' | 'created_at' | 'updated_at' | 'status' | 'progress'>) => {
+    mutationFn: (job: Omit<Job, 'id' | 'created_by' | 'created_at' | 'updated_at' | 'status' | 'progress'>) => {
       if (!user) throw new Error('User not authenticated');
-      
-      // Mock implementation
-      console.log('Mock: Creating job', job);
-      
-      const newJob = {
-        id: crypto.randomUUID(),
-        ...job,
-        status: 'queued' as const,
-        progress: 0,
-        created_by: user.id,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      };
-      
-      return newJob;
+      return apiClient.createJob(job);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
       toast({
         title: "Success",
-        description: "Job created successfully (mock)",
+        description: "Job created successfully",
       });
     },
     onError: (error) => {
@@ -87,10 +67,8 @@ export const useUpdateJobProgress = () => {
   const queryClient = useQueryClient();
   
   return useMutation({
-    mutationFn: async ({ jobId, progress, status }: { jobId: string; progress: number; status?: string }) => {
-      // Mock implementation
-      console.log('Mock: Updating job progress', { jobId, progress, status });
-      return true;
+    mutationFn: ({ jobId, progress, status }: { jobId: string; progress: number; status?: string }) => {
+      return apiClient.updateJobProgress(jobId, progress, status);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] });

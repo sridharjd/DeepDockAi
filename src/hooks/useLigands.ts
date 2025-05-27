@@ -1,6 +1,6 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { mockDb } from '@/lib/mockDatabase';
+import { apiClient } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 
@@ -30,13 +30,7 @@ export const useLigands = () => {
   
   return useQuery({
     queryKey: ['ligands', user?.id],
-    queryFn: async () => {
-      if (!user) throw new Error('User not authenticated');
-      
-      // Mock implementation - return empty array for now
-      console.log('Mock: Fetching ligands for user', user.id);
-      return [];
-    },
+    queryFn: () => apiClient.getLigands(),
     enabled: !!user,
   });
 };
@@ -47,27 +41,15 @@ export const useCreateLigand = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: async (ligand: Omit<Ligand, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
+    mutationFn: (ligand: Omit<Ligand, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
       if (!user) throw new Error('User not authenticated');
-      
-      // Mock implementation
-      console.log('Mock: Creating ligand', ligand);
-      
-      const newLigand = {
-        id: crypto.randomUUID(),
-        ...ligand,
-        created_by: user.id,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      };
-      
-      return newLigand;
+      return apiClient.createLigand(ligand);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ligands'] });
       toast({
         title: "Success",
-        description: "Ligand created successfully (mock)",
+        description: "Ligand created successfully",
       });
     },
     onError: (error) => {
