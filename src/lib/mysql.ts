@@ -1,5 +1,6 @@
 
-import mysql from 'mysql2/promise';
+// MySQL configuration for future backend implementation
+// Currently using mock database for frontend-only development
 
 const dbConfig = {
   host: import.meta.env.VITE_MYSQL_HOST || 'localhost',
@@ -10,15 +11,19 @@ const dbConfig = {
   ssl: import.meta.env.VITE_MYSQL_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
 };
 
-if (!dbConfig.host || !dbConfig.user || !dbConfig.database) {
-  throw new Error('Missing MySQL environment variables');
-}
-
-export const pool = mysql.createPool({
-  ...dbConfig,
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
+console.log('MySQL Config (for future backend use):', {
+  host: dbConfig.host,
+  user: dbConfig.user,
+  database: dbConfig.database,
+  port: dbConfig.port,
+  ssl: !!dbConfig.ssl
 });
 
-export const db = pool;
+// Note: In a frontend application, we cannot directly connect to MySQL
+// This would need to be implemented on a backend server
+// For now, we'll use the mock database
+
+import { mockDb } from './mockDatabase';
+
+export const db = mockDb;
+export { dbConfig };
