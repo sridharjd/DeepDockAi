@@ -1,6 +1,6 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/lib/supabase';
+import { db } from '@/lib/mysql';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 
@@ -33,13 +33,20 @@ export const useLigands = () => {
     queryFn: async () => {
       if (!user) throw new Error('User not authenticated');
       
-      const { data, error } = await supabase
-        .from('ligands')
-        .select('*')
-        .order('created_at', { ascending: false });
-      
-      if (error) throw error;
-      return data as Ligand[];
+      const connection = await db.getConnection();
+      try {
+        const [rows] = await connection.execute(`
+          SELECT * FROM ligands 
+          WHERE created_by = ? OR organization_id IN (
+            SELECT organization_id FROM organization_members WHERE user_id = ?
+          )
+          ORDER BY created_at DESC
+        `, [user.id, user.id]);
+        
+        return rows as Ligand[];
+      } finally {
+        connection.release();
+      }
     },
     enabled: !!user,
   });
@@ -54,17 +61,43 @@ export const useCreateLigand = () => {
     mutationFn: async (ligand: Omit<Ligand, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
       if (!user) throw new Error('User not authenticated');
       
-      const { data, error } = await supabase
-        .from('ligands')
-        .insert({
-          ...ligand,
-          created_by: user.id,
-        })
-        .select()
-        .single();
-      
-      if (error) throw error;
-      return data as Ligand;
+      const connection = await db.getConnection();
+      try {
+        const ligandId = crypto.randomUUID();
+        await connection.execute(`
+          INSERT INTO ligands (
+            id, name, pubchem_id, smiles_string, structure_file_path, structure_file_url,
+            molecular_weight, logp, hbd, hba, rotatable_bonds, lipinski_compliant,
+            preparation_status, preparation_settings, created_by, organization_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [
+          ligandId,
+          ligand.name,
+          ligand.pubchem_id,
+          ligand.smiles_string,
+          ligand.structure_file_path,
+          ligand.structure_file_url,
+          ligand.molecular_weight,
+          ligand.logp,
+          ligand.hbd,
+          ligand.hba,
+          ligand.rotatable_bonds,
+          ligand.lipinski_compliant,
+          ligand.preparation_status,
+          JSON.stringify(ligand.preparation_settings),
+          user.id,
+          ligand.organization_id
+        ]);
+        
+        const [rows] = await connection.execute(
+          'SELECT * FROM ligands WHERE id = ?',
+          [ligandId]
+        );
+        
+        return (rows as any[])[0] as Ligand;
+      } finally {
+        connection.release();
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ligands'] });
