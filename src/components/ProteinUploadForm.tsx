@@ -40,8 +40,8 @@ const ProteinUploadForm = () => {
         name: formData.name,
         pdb_id: formData.pdb_id || undefined,
         description: formData.description || undefined,
-        structure_file_path: fileData?.path,
-        structure_file_url: fileData?.url,
+        file_path: fileData?.path,
+        file_url: fileData?.url,
         preparation_status: 'pending',
         preparation_settings: {},
       });
