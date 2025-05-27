@@ -2,6 +2,7 @@
 import bcrypt from 'bcryptjs';
 import { db } from './mysql';
 import { v4 as uuidv4 } from 'uuid';
+import { RowDataPacket } from 'mysql2';
 
 export interface User {
   id: string;
@@ -41,12 +42,12 @@ export class AuthService {
       await connection.beginTransaction();
       
       // Check if user already exists
-      const [existingUsers] = await connection.execute(
+      const [existingUsers] = await connection.execute<RowDataPacket[]>(
         'SELECT id FROM users WHERE email = ?',
         [email]
       );
       
-      if ((existingUsers as any[]).length > 0) {
+      if (existingUsers.length > 0) {
         throw new Error('User already exists');
       }
       
@@ -76,12 +77,12 @@ export class AuthService {
       
       await connection.commit();
       
-      const [users] = await connection.execute(
+      const [users] = await connection.execute<RowDataPacket[]>(
         'SELECT id, email, full_name, avatar_url, email_verified, created_at, updated_at FROM users WHERE id = ?',
         [userId]
       );
       
-      const user = (users as any[])[0];
+      const user = users[0] as User;
       const session = {
         id: uuidv4(),
         user_id: userId,
@@ -103,12 +104,12 @@ export class AuthService {
     const connection = await db.getConnection();
     
     try {
-      const [users] = await connection.execute(
+      const [users] = await connection.execute<RowDataPacket[]>(
         'SELECT id, email, password_hash, full_name, avatar_url, email_verified, created_at, updated_at FROM users WHERE email = ?',
         [email]
       );
       
-      const user = (users as any[])[0];
+      const user = users[0] as any;
       if (!user) {
         throw new Error('Invalid credentials');
       }
@@ -154,14 +155,14 @@ export class AuthService {
     const connection = await db.getConnection();
     
     try {
-      const [sessions] = await connection.execute(`
+      const [sessions] = await connection.execute<RowDataPacket[]>(`
         SELECT u.id, u.email, u.full_name, u.avatar_url, u.email_verified, u.created_at, u.updated_at
         FROM user_sessions s
         JOIN users u ON s.user_id = u.id
         WHERE s.token = ? AND s.expires_at > NOW()
       `, [token]);
       
-      const session = (sessions as any[])[0];
+      const session = sessions[0] as User;
       return session || null;
     } finally {
       connection.release();
