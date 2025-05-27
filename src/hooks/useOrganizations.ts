@@ -22,10 +22,17 @@ export interface OrganizationMember {
   joined_at: string;
 }
 
+export interface UserOrganization {
+  organization_id: string;
+  organization_name: string;
+  user_role: string;
+  joined_at: string;
+}
+
 export const useUserOrganizations = () => {
   const { user } = useAuth();
   
-  return useQuery({
+  return useQuery<UserOrganization[]>({
     queryKey: ['user-organizations', user?.id],
     queryFn: () => apiClient.getOrganizations(),
     enabled: !!user,

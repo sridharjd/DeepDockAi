@@ -29,7 +29,7 @@ export interface Job {
 export const useJobs = () => {
   const { user } = useAuth();
   
-  return useQuery({
+  return useQuery<Job[]>({
     queryKey: ['jobs', user?.id],
     queryFn: () => apiClient.getJobs(),
     enabled: !!user,

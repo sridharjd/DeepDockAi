@@ -30,57 +30,57 @@ class ApiClient {
 
   // Auth methods
   async signUp(email: string, password: string, fullName: string) {
-    return this.request('/auth/signup', {
+    return this.request<{ user: any; session: any }>('/auth/signup', {
       method: 'POST',
       body: JSON.stringify({ email, password, fullName })
     });
   }
 
   async signIn(email: string, password: string) {
-    return this.request('/auth/signin', {
+    return this.request<{ user: any; session: any }>('/auth/signin', {
       method: 'POST',
       body: JSON.stringify({ email, password })
     });
   }
 
   async signOut() {
-    return this.request('/auth/signout', { method: 'POST' });
+    return this.request<void>('/auth/signout', { method: 'POST' });
   }
 
   async validateSession() {
-    return this.request('/auth/validate');
+    return this.request<{ user: any }>('/auth/validate');
   }
 
   // Protein methods
   async getProteins() {
-    return this.request('/proteins');
+    return this.request<any[]>('/proteins');
   }
 
   async createProtein(data: any) {
-    return this.request('/proteins', {
+    return this.request<any>('/proteins', {
       method: 'POST',
       body: JSON.stringify(data)
     });
   }
 
   async updateProtein(id: string, data: any) {
-    return this.request(`/proteins/${id}`, {
+    return this.request<any>(`/proteins/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data)
     });
   }
 
   async deleteProtein(id: string) {
-    return this.request(`/proteins/${id}`, { method: 'DELETE' });
+    return this.request<void>(`/proteins/${id}`, { method: 'DELETE' });
   }
 
   // Ligand methods
   async getLigands() {
-    return this.request('/ligands');
+    return this.request<any[]>('/ligands');
   }
 
   async createLigand(data: any) {
-    return this.request('/ligands', {
+    return this.request<any>('/ligands', {
       method: 'POST',
       body: JSON.stringify(data)
     });
@@ -88,18 +88,18 @@ class ApiClient {
 
   // Job methods
   async getJobs() {
-    return this.request('/jobs');
+    return this.request<any[]>('/jobs');
   }
 
   async createJob(data: any) {
-    return this.request('/jobs', {
+    return this.request<any>('/jobs', {
       method: 'POST',
       body: JSON.stringify(data)
     });
   }
 
   async updateJobProgress(id: string, progress: number, status?: string) {
-    return this.request(`/jobs/${id}/progress`, {
+    return this.request<any>(`/jobs/${id}/progress`, {
       method: 'PATCH',
       body: JSON.stringify({ progress, status })
     });
@@ -107,11 +107,11 @@ class ApiClient {
 
   // Organization methods
   async getOrganizations() {
-    return this.request('/organizations');
+    return this.request<any[]>('/organizations');
   }
 
   async createOrganization(data: any) {
-    return this.request('/organizations', {
+    return this.request<any>('/organizations', {
       method: 'POST',
       body: JSON.stringify(data)
     });

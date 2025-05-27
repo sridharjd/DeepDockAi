@@ -22,18 +22,24 @@ export interface Session {
 export class AuthService {
   static async signUp(email: string, password: string, fullName?: string): Promise<{ user: User; session: Session }> {
     const response = await apiClient.signUp(email, password, fullName || '');
-    return response;
+    return {
+      user: response.user,
+      session: response.session
+    };
   }
 
   static async signIn(email: string, password: string): Promise<{ user: User; session: Session }> {
     const response = await apiClient.signIn(email, password);
-    return response;
+    return {
+      user: response.user,
+      session: response.session
+    };
   }
 
   static async validateSession(token: string): Promise<User | null> {
     try {
       const response = await apiClient.validateSession();
-      return response.user;
+      return response.user || null;
     } catch (error) {
       return null;
     }

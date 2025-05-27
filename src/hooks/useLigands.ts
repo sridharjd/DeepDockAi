@@ -7,16 +7,13 @@ import { useToast } from '@/hooks/use-toast';
 export interface Ligand {
   id: string;
   name: string;
-  pubchem_id?: string;
-  smiles_string?: string;
-  structure_file_path?: string;
-  structure_file_url?: string;
+  smiles?: string;
+  inchi?: string;
+  molecular_formula?: string;
   molecular_weight?: number;
-  logp?: number;
-  hbd?: number;
-  hba?: number;
-  rotatable_bonds?: number;
-  lipinski_compliant: boolean;
+  description?: string;
+  file_path?: string;
+  file_url?: string;
   preparation_status: 'pending' | 'processing' | 'completed' | 'failed';
   preparation_settings: any;
   created_by: string;
@@ -28,7 +25,7 @@ export interface Ligand {
 export const useLigands = () => {
   const { user } = useAuth();
   
-  return useQuery({
+  return useQuery<Ligand[]>({
     queryKey: ['ligands', user?.id],
     queryFn: () => apiClient.getLigands(),
     enabled: !!user,

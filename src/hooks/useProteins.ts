@@ -9,13 +9,11 @@ export interface Protein {
   name: string;
   pdb_id?: string;
   description?: string;
-  structure_file_path?: string;
-  structure_file_url?: string;
+  file_path?: string;
+  file_url?: string;
   preparation_status: 'pending' | 'processing' | 'completed' | 'failed';
   preparation_settings: any;
-  molecular_weight?: number;
-  chain_count?: number;
-  residue_count?: number;
+  binding_sites?: any;
   created_by: string;
   organization_id?: string;
   created_at: string;
@@ -25,7 +23,7 @@ export interface Protein {
 export const useProteins = () => {
   const { user } = useAuth();
   
-  return useQuery({
+  return useQuery<Protein[]>({
     queryKey: ['proteins', user?.id],
     queryFn: () => apiClient.getProteins(),
     enabled: !!user,
@@ -54,54 +52,6 @@ export const useCreateProtein = () => {
         variant: "destructive",
         title: "Error",
         description: error.message || "Failed to create protein",
-      });
-    },
-  });
-};
-
-export const useUpdateProtein = () => {
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
-  
-  return useMutation({
-    mutationFn: ({ id, updates }: { id: string; updates: Partial<Protein> }) => {
-      return apiClient.updateProtein(id, updates);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['proteins'] });
-      toast({
-        title: "Success",
-        description: "Protein updated successfully",
-      });
-    },
-    onError: (error) => {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: error.message || "Failed to update protein",
-      });
-    },
-  });
-};
-
-export const useDeleteProtein = () => {
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
-  
-  return useMutation({
-    mutationFn: (id: string) => apiClient.deleteProtein(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['proteins'] });
-      toast({
-        title: "Success",
-        description: "Protein deleted successfully",
-      });
-    },
-    onError: (error) => {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: error.message || "Failed to delete protein",
       });
     },
   });
