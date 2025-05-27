@@ -40,14 +40,27 @@ router.post('/', authenticateToken, async (req, res) => {
   try {
     const proteinId = uuidv4();
     
+    // Convert undefined to null for optional fields
+    const safePdbId = pdb_id ?? null; // Use nullish coalescing operator
+    const safeDescription = description ?? null;
+    const safeStructureFilePath = structure_file_path ?? null;
+    const safeStructureFileUrl = structure_file_url ?? null;
+
     await pool.execute(`
       INSERT INTO proteins (
         id, name, pdb_id, description, structure_file_path, structure_file_url,
         preparation_status, preparation_settings, created_by, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
     `, [
-      proteinId, name, pdb_id, description, structure_file_path, structure_file_url,
-      preparation_status, JSON.stringify(preparation_settings), req.user.id
+      proteinId,
+      name,
+      safePdbId,
+      safeDescription,
+      safeStructureFilePath,
+      safeStructureFileUrl,
+      preparation_status,
+      JSON.stringify(preparation_settings),
+      req.user.id
     ]);
     
     const [proteins] = await pool.execute(

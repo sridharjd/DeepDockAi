@@ -4,6 +4,11 @@ const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 require('dotenv').config();
+// server.js (add after dotenv)
+require('dotenv').config();
+console.log('JWT_SECRET:', process.env.JWT_SECRET); // Debug log
+console.log('JWT_EXPIRES_IN:', process.env.JWT_EXPIRES_IN); // Debug log
+
 
 const { testConnection } = require('./config/database');
 const authRoutes = require('./routes/auth');
@@ -27,7 +32,7 @@ app.use(limiter);
 
 // CORS configuration
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+  origin: process.env.FRONTEND_URL || 'http://localhost:8080',
   credentials: true
 }));
 

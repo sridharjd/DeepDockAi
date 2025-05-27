@@ -9,6 +9,8 @@ import { Upload, Dna, Search, Download, Eye, Loader2 } from 'lucide-react';
 import FileUploader from '@/components/FileUploader';
 import ProteinTable from '@/components/ProteinTable';
 import { useProteins, useCreateProtein } from '@/hooks/useProteins';
+import { toast } from '@/components/ui/use-toast';
+
 
 const ProteinModule = () => {
   const [pdbId, setPdbId] = useState('');
@@ -18,31 +20,39 @@ const ProteinModule = () => {
   const createProtein = useCreateProtein();
 
   const handleFetchFromPDB = async () => {
-    if (!pdbId.trim()) return;
-    
-    setFetching(true);
-    try {
-      // Simulate fetching from PDB
-      await createProtein.mutateAsync({
-        name: `PDB Structure ${pdbId.toUpperCase()}`,
-        pdb_id: pdbId.toUpperCase(),
-        description: `Fetched from RCSB PDB: ${pdbId.toUpperCase()}`,
-        preparation_status: 'pending',
-        preparation_settings: {
-          remove_water: true,
-          add_hydrogens: true,
-          assign_charges: true,
-          output_format: 'pdbqt'
-        },
-      });
-      
-      setPdbId('');
-    } catch (error) {
-      console.error('Error fetching from PDB:', error);
-    } finally {
-      setFetching(false);
-    }
-  };
+  if (!pdbId.trim()) return;
+
+  setFetching(true);
+  try {
+    await createProtein.mutateAsync({
+      name: `PDB Structure ${pdbId.toUpperCase()}`,
+      pdb_id: pdbId.toUpperCase(),
+      description: `Fetched from RCSB PDB: ${pdbId.toUpperCase()}`,
+      preparation_status: 'pending',
+      preparation_settings: {
+        remove_water: true,
+        add_hydrogens: true,
+        assign_charges: true,
+        output_format: 'pdbqt'
+      },
+    });
+
+    setPdbId('');
+    toast({
+      title: 'Success',
+      description: `Protein ${pdbId.toUpperCase()} fetched successfully`,
+    });
+  } catch (error) {
+    console.error('Error fetching from PDB:', error);
+    toast({
+      title: 'Error',
+      description: error.message || 'Failed to fetch protein from PDB',
+      variant: 'destructive',
+    });
+  } finally {
+    setFetching(false);
+  }
+};
 
   return (
     <div className="space-y-6">

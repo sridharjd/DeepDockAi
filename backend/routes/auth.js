@@ -1,4 +1,3 @@
-
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
@@ -12,8 +11,15 @@ const router = express.Router();
 router.post('/signup', async (req, res) => {
   const { email, password, fullName } = req.body;
 
+  // Validate required fields
   if (!email || !password) {
     return res.status(400).json({ error: 'Email and password are required' });
+  }
+
+  // Check if JWT_SECRET is defined
+  if (!process.env.JWT_SECRET) {
+    console.error('JWT_SECRET is not defined');
+    return res.status(500).json({ error: 'Server configuration error' });
   }
 
   const connection = await pool.getConnection();
@@ -28,7 +34,7 @@ router.post('/signup', async (req, res) => {
     );
     
     if (existingUsers.length > 0) {
-      return res.status(400).json({ error: 'User already exists' });
+      return res.status(400).json({ error: 'Email already registered' });
     }
     
     const userId = uuidv4();
@@ -37,17 +43,18 @@ router.post('/signup', async (req, res) => {
     // Create user
     await connection.execute(
       'INSERT INTO users (id, email, password_hash, full_name) VALUES (?, ?, ?, ?)',
-      [userId, email, passwordHash, fullName]
+      [userId, email, passwordHash, fullName || null]
     );
     
     // Create profile
     await connection.execute(
       'INSERT INTO profiles (id, email, full_name) VALUES (?, ?, ?)',
-      [userId, email, fullName]
+      [userId, email, fullName || null]
     );
     
     // Create session
-    const token = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN });
+    const expiresIn = process.env.JWT_EXPIRES_IN || '7d'; // Default to 7 days
+    const token = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn });
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
     
     await connection.execute(
@@ -57,6 +64,7 @@ router.post('/signup', async (req, res) => {
     
     await connection.commit();
     
+    // Fetch user details
     const [users] = await connection.execute(
       'SELECT id, email, full_name, avatar_url, email_verified, created_at, updated_at FROM users WHERE id = ?',
       [userId]
@@ -71,11 +79,18 @@ router.post('/signup', async (req, res) => {
       created_at: new Date().toISOString()
     };
     
+    console.log('Signup successful for user:', email);
     res.status(201).json({ user, session });
   } catch (error) {
     await connection.rollback();
     console.error('Signup error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    if (error.code === 'ER_DUP_ENTRY') {
+      res.status(400).json({ error: 'Email already registered' });
+    } else if (error.message.includes('secretOrPrivateKey')) {
+      res.status(500).json({ error: 'Server configuration error: JWT secret is missing' });
+    } else {
+      res.status(500).json({ error: 'Internal server error' });
+    }
   } finally {
     connection.release();
   }
@@ -85,13 +100,21 @@ router.post('/signup', async (req, res) => {
 router.post('/signin', async (req, res) => {
   const { email, password } = req.body;
 
+  // Validate required fields
   if (!email || !password) {
     return res.status(400).json({ error: 'Email and password are required' });
+  }
+
+  // Check if JWT_SECRET is defined
+  if (!process.env.JWT_SECRET) {
+    console.error('JWT_SECRET is not defined');
+    return res.status(500).json({ error: 'Server configuration error' });
   }
 
   const connection = await pool.getConnection();
   
   try {
+    // Fetch user
     const [users] = await connection.execute(
       'SELECT id, email, password_hash, full_name, avatar_url, email_verified, created_at, updated_at FROM users WHERE email = ?',
       [email]
@@ -102,6 +125,7 @@ router.post('/signin', async (req, res) => {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
     
+    // Verify password
     const isValidPassword = await bcrypt.compare(password, user.password_hash);
     if (!isValidPassword) {
       return res.status(401).json({ error: 'Invalid credentials' });
@@ -113,7 +137,8 @@ router.post('/signin', async (req, res) => {
     );
     
     // Create new session
-    const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN });
+    const expiresIn = process.env.JWT_EXPIRES_IN || '7d'; // Default to 7 days
+    const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET, { expiresIn });
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
     const sessionId = uuidv4();
     
@@ -133,6 +158,7 @@ router.post('/signin', async (req, res) => {
     // Remove password hash from response
     delete user.password_hash;
     
+    console.log('Signin successful for user:', email);
     res.json({ user, session });
   } catch (error) {
     console.error('Signin error:', error);
@@ -150,6 +176,7 @@ router.post('/signout', authenticateToken, async (req, res) => {
       [req.token]
     );
     
+    console.log('Signout successful for token:', req.token);
     res.json({ message: 'Signed out successfully' });
   } catch (error) {
     console.error('Signout error:', error);
@@ -159,6 +186,7 @@ router.post('/signout', authenticateToken, async (req, res) => {
 
 // Validate Session
 router.get('/validate', authenticateToken, (req, res) => {
+  console.log('Session validated for user:', req.user.email);
   res.json({ user: req.user });
 });
 
