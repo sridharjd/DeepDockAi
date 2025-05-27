@@ -1,6 +1,6 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/lib/supabase';
+import { mockDb } from '@/lib/mockDatabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 
@@ -33,13 +33,9 @@ export const useLigands = () => {
     queryFn: async () => {
       if (!user) throw new Error('User not authenticated');
       
-      const { data, error } = await supabase
-        .from('ligands')
-        .select('*')
-        .order('created_at', { ascending: false });
-      
-      if (error) throw error;
-      return data as Ligand[];
+      // Mock implementation - return empty array for now
+      console.log('Mock: Fetching ligands for user', user.id);
+      return [];
     },
     enabled: !!user,
   });
@@ -54,23 +50,24 @@ export const useCreateLigand = () => {
     mutationFn: async (ligand: Omit<Ligand, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
       if (!user) throw new Error('User not authenticated');
       
-      const { data, error } = await supabase
-        .from('ligands')
-        .insert({
-          ...ligand,
-          created_by: user.id,
-        })
-        .select()
-        .single();
+      // Mock implementation
+      console.log('Mock: Creating ligand', ligand);
       
-      if (error) throw error;
-      return data as Ligand;
+      const newLigand = {
+        id: crypto.randomUUID(),
+        ...ligand,
+        created_by: user.id,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      };
+      
+      return newLigand;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ligands'] });
       toast({
         title: "Success",
-        description: "Ligand created successfully",
+        description: "Ligand created successfully (mock)",
       });
     },
     onError: (error) => {

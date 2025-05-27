@@ -1,6 +1,6 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/lib/supabase';
+import { mockDb } from '@/lib/mockDatabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 
@@ -30,13 +30,9 @@ export const useProteins = () => {
     queryFn: async () => {
       if (!user) throw new Error('User not authenticated');
       
-      const { data, error } = await supabase
-        .from('proteins')
-        .select('*')
-        .order('created_at', { ascending: false });
-      
-      if (error) throw error;
-      return data as Protein[];
+      // Mock implementation - return empty array for now
+      console.log('Mock: Fetching proteins for user', user.id);
+      return [];
     },
     enabled: !!user,
   });
@@ -51,23 +47,24 @@ export const useCreateProtein = () => {
     mutationFn: async (protein: Omit<Protein, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
       if (!user) throw new Error('User not authenticated');
       
-      const { data, error } = await supabase
-        .from('proteins')
-        .insert({
-          ...protein,
-          created_by: user.id,
-        })
-        .select()
-        .single();
+      // Mock implementation
+      console.log('Mock: Creating protein', protein);
       
-      if (error) throw error;
-      return data as Protein;
+      const newProtein = {
+        id: crypto.randomUUID(),
+        ...protein,
+        created_by: user.id,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      };
+      
+      return newProtein;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['proteins'] });
       toast({
         title: "Success",
-        description: "Protein created successfully",
+        description: "Protein created successfully (mock)",
       });
     },
     onError: (error) => {
@@ -86,21 +83,22 @@ export const useUpdateProtein = () => {
   
   return useMutation({
     mutationFn: async ({ id, updates }: { id: string; updates: Partial<Protein> }) => {
-      const { data, error } = await supabase
-        .from('proteins')
-        .update(updates)
-        .eq('id', id)
-        .select()
-        .single();
+      // Mock implementation
+      console.log('Mock: Updating protein', { id, updates });
       
-      if (error) throw error;
-      return data as Protein;
+      const updatedProtein = {
+        id,
+        ...updates,
+        updated_at: new Date().toISOString()
+      };
+      
+      return updatedProtein;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['proteins'] });
       toast({
         title: "Success",
-        description: "Protein updated successfully",
+        description: "Protein updated successfully (mock)",
       });
     },
     onError: (error) => {
@@ -119,18 +117,14 @@ export const useDeleteProtein = () => {
   
   return useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase
-        .from('proteins')
-        .delete()
-        .eq('id', id);
-      
-      if (error) throw error;
+      // Mock implementation
+      console.log('Mock: Deleting protein', id);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['proteins'] });
       toast({
         title: "Success",
-        description: "Protein deleted successfully",
+        description: "Protein deleted successfully (mock)",
       });
     },
     onError: (error) => {

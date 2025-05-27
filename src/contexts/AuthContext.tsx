@@ -1,13 +1,12 @@
 
 import React, { createContext, useContext, useEffect, useState } from 'react'
-import { User, Session } from '@supabase/supabase-js'
-import { supabase } from '@/lib/supabase'
+import { AuthService, User, Session } from '@/lib/auth'
 
 interface AuthContextType {
   user: User | null
   session: Session | null
   loading: boolean
-  signUp: (email: string, password: string, fullName: string, organization: string) => Promise<{ error: any }>
+  signUp: (email: string, password: string, fullName: string) => Promise<{ error: any }>
   signIn: (email: string, password: string) => Promise<{ error: any }>
   signOut: () => Promise<void>
 }
@@ -28,79 +27,79 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    // Get initial session
-    const getSession = async () => {
-      const { data: { session } } = await supabase.auth.getSession()
-      setSession(session)
-      setUser(session?.user ?? null)
+    // Check for existing session
+    const checkSession = async () => {
+      const token = localStorage.getItem('auth_token')
+      if (token) {
+        try {
+          const user = await AuthService.validateSession(token)
+          if (user) {
+            setUser(user)
+            setSession({
+              id: '',
+              user_id: user.id,
+              token,
+              expires_at: '',
+              created_at: ''
+            })
+          } else {
+            localStorage.removeItem('auth_token')
+          }
+        } catch (error) {
+          console.error('Session validation error:', error)
+          localStorage.removeItem('auth_token')
+        }
+      }
       setLoading(false)
     }
 
-    getSession()
-
-    // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, session) => {
-        console.log('Auth event:', event, session)
-        setSession(session)
-        setUser(session?.user ?? null)
-        setLoading(false)
-      }
-    )
-
-    return () => subscription.unsubscribe()
+    checkSession()
   }, [])
 
-  const signUp = async (email: string, password: string, fullName: string, organization: string) => {
+  const signUp = async (email: string, password: string, fullName: string) => {
     try {
-      const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          data: {
-            full_name: fullName,
-            organization: organization
-          }
-        }
-      })
-
-      if (error) {
-        console.error('Sign up error:', error)
-        return { error }
-      }
-
-      console.log('Sign up successful:', data)
+      const { user, session } = await AuthService.signUp(email, password, fullName)
+      
+      setUser(user)
+      setSession(session)
+      localStorage.setItem('auth_token', session.token)
+      
+      console.log('Sign up successful:', user)
       return { error: null }
-    } catch (error) {
-      console.error('Sign up exception:', error)
+    } catch (error: any) {
+      console.error('Sign up error:', error)
       return { error }
     }
   }
 
   const signIn = async (email: string, password: string) => {
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password
-      })
-
-      if (error) {
-        console.error('Sign in error:', error)
-        return { error }
-      }
-
-      console.log('Sign in successful:', data)
+      const { user, session } = await AuthService.signIn(email, password)
+      
+      setUser(user)
+      setSession(session)
+      localStorage.setItem('auth_token', session.token)
+      
+      console.log('Sign in successful:', user)
       return { error: null }
-    } catch (error) {
-      console.error('Sign in exception:', error)
+    } catch (error: any) {
+      console.error('Sign in error:', error)
       return { error }
     }
   }
 
   const signOut = async () => {
-    const { error } = await supabase.auth.signOut()
-    if (error) {
+    try {
+      const token = localStorage.getItem('auth_token')
+      if (token) {
+        await AuthService.signOut(token)
+      }
+    } catch (error) {
       console.error('Sign out error:', error)
+    } finally {
+      setUser(null)
+      setSession(null)
+      localStorage.removeItem('auth_token')
     }
   }
 

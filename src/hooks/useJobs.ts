@@ -1,6 +1,6 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/lib/supabase';
+import { mockDb } from '@/lib/mockDatabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 
@@ -34,17 +34,9 @@ export const useJobs = () => {
     queryFn: async () => {
       if (!user) throw new Error('User not authenticated');
       
-      const { data, error } = await supabase
-        .from('jobs')
-        .select(`
-          *,
-          proteins:protein_id(name),
-          ligands:ligand_id(name)
-        `)
-        .order('created_at', { ascending: false });
-      
-      if (error) throw error;
-      return data as Job[];
+      // Mock implementation - return empty array for now
+      console.log('Mock: Fetching jobs for user', user.id);
+      return [];
     },
     enabled: !!user,
   });
@@ -59,25 +51,26 @@ export const useCreateJob = () => {
     mutationFn: async (job: Omit<Job, 'id' | 'created_by' | 'created_at' | 'updated_at' | 'status' | 'progress'>) => {
       if (!user) throw new Error('User not authenticated');
       
-      const { data, error } = await supabase
-        .from('jobs')
-        .insert({
-          ...job,
-          created_by: user.id,
-          status: 'queued',
-          progress: 0,
-        })
-        .select()
-        .single();
+      // Mock implementation
+      console.log('Mock: Creating job', job);
       
-      if (error) throw error;
-      return data as Job;
+      const newJob = {
+        id: crypto.randomUUID(),
+        ...job,
+        status: 'queued' as const,
+        progress: 0,
+        created_by: user.id,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      };
+      
+      return newJob;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
       toast({
         title: "Success",
-        description: "Job created successfully",
+        description: "Job created successfully (mock)",
       });
     },
     onError: (error) => {
@@ -95,14 +88,9 @@ export const useUpdateJobProgress = () => {
   
   return useMutation({
     mutationFn: async ({ jobId, progress, status }: { jobId: string; progress: number; status?: string }) => {
-      const { data, error } = await supabase.rpc('update_job_progress', {
-        job_uuid: jobId,
-        new_progress: progress,
-        new_status: status
-      });
-      
-      if (error) throw error;
-      return data;
+      // Mock implementation
+      console.log('Mock: Updating job progress', { jobId, progress, status });
+      return true;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
