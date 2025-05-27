@@ -1,6 +1,6 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { db } from '@/lib/mysql';
+import { mockDb } from '@/lib/mockDatabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 
@@ -33,20 +33,9 @@ export const useLigands = () => {
     queryFn: async () => {
       if (!user) throw new Error('User not authenticated');
       
-      const connection = await db.getConnection();
-      try {
-        const [rows] = await connection.execute(`
-          SELECT * FROM ligands 
-          WHERE created_by = ? OR organization_id IN (
-            SELECT organization_id FROM organization_members WHERE user_id = ?
-          )
-          ORDER BY created_at DESC
-        `, [user.id, user.id]);
-        
-        return rows as Ligand[];
-      } finally {
-        connection.release();
-      }
+      // Mock implementation - return empty array for now
+      console.log('Mock: Fetching ligands for user', user.id);
+      return [];
     },
     enabled: !!user,
   });
@@ -61,49 +50,24 @@ export const useCreateLigand = () => {
     mutationFn: async (ligand: Omit<Ligand, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
       if (!user) throw new Error('User not authenticated');
       
-      const connection = await db.getConnection();
-      try {
-        const ligandId = crypto.randomUUID();
-        await connection.execute(`
-          INSERT INTO ligands (
-            id, name, pubchem_id, smiles_string, structure_file_path, structure_file_url,
-            molecular_weight, logp, hbd, hba, rotatable_bonds, lipinski_compliant,
-            preparation_status, preparation_settings, created_by, organization_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `, [
-          ligandId,
-          ligand.name,
-          ligand.pubchem_id,
-          ligand.smiles_string,
-          ligand.structure_file_path,
-          ligand.structure_file_url,
-          ligand.molecular_weight,
-          ligand.logp,
-          ligand.hbd,
-          ligand.hba,
-          ligand.rotatable_bonds,
-          ligand.lipinski_compliant,
-          ligand.preparation_status,
-          JSON.stringify(ligand.preparation_settings),
-          user.id,
-          ligand.organization_id
-        ]);
-        
-        const [rows] = await connection.execute(
-          'SELECT * FROM ligands WHERE id = ?',
-          [ligandId]
-        );
-        
-        return (rows as any[])[0] as Ligand;
-      } finally {
-        connection.release();
-      }
+      // Mock implementation
+      console.log('Mock: Creating ligand', ligand);
+      
+      const newLigand = {
+        id: crypto.randomUUID(),
+        ...ligand,
+        created_by: user.id,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      };
+      
+      return newLigand;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ligands'] });
       toast({
         title: "Success",
-        description: "Ligand created successfully",
+        description: "Ligand created successfully (mock)",
       });
     },
     onError: (error) => {

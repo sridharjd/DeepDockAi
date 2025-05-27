@@ -1,6 +1,6 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { db } from '@/lib/mysql';
+import { mockDb } from '@/lib/mockDatabase';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 
@@ -30,20 +30,9 @@ export const useProteins = () => {
     queryFn: async () => {
       if (!user) throw new Error('User not authenticated');
       
-      const connection = await db.getConnection();
-      try {
-        const [rows] = await connection.execute(`
-          SELECT * FROM proteins 
-          WHERE created_by = ? OR organization_id IN (
-            SELECT organization_id FROM organization_members WHERE user_id = ?
-          )
-          ORDER BY created_at DESC
-        `, [user.id, user.id]);
-        
-        return rows as Protein[];
-      } finally {
-        connection.release();
-      }
+      // Mock implementation - return empty array for now
+      console.log('Mock: Fetching proteins for user', user.id);
+      return [];
     },
     enabled: !!user,
   });
@@ -58,46 +47,24 @@ export const useCreateProtein = () => {
     mutationFn: async (protein: Omit<Protein, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
       if (!user) throw new Error('User not authenticated');
       
-      const connection = await db.getConnection();
-      try {
-        const proteinId = crypto.randomUUID();
-        await connection.execute(`
-          INSERT INTO proteins (
-            id, name, pdb_id, description, structure_file_path, structure_file_url,
-            preparation_status, preparation_settings, molecular_weight, chain_count,
-            residue_count, created_by, organization_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `, [
-          proteinId,
-          protein.name,
-          protein.pdb_id,
-          protein.description,
-          protein.structure_file_path,
-          protein.structure_file_url,
-          protein.preparation_status,
-          JSON.stringify(protein.preparation_settings),
-          protein.molecular_weight,
-          protein.chain_count,
-          protein.residue_count,
-          user.id,
-          protein.organization_id
-        ]);
-        
-        const [rows] = await connection.execute(
-          'SELECT * FROM proteins WHERE id = ?',
-          [proteinId]
-        );
-        
-        return (rows as any[])[0] as Protein;
-      } finally {
-        connection.release();
-      }
+      // Mock implementation
+      console.log('Mock: Creating protein', protein);
+      
+      const newProtein = {
+        id: crypto.randomUUID(),
+        ...protein,
+        created_by: user.id,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      };
+      
+      return newProtein;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['proteins'] });
       toast({
         title: "Success",
-        description: "Protein created successfully",
+        description: "Protein created successfully (mock)",
       });
     },
     onError: (error) => {
@@ -116,31 +83,22 @@ export const useUpdateProtein = () => {
   
   return useMutation({
     mutationFn: async ({ id, updates }: { id: string; updates: Partial<Protein> }) => {
-      const connection = await db.getConnection();
-      try {
-        const setClause = Object.keys(updates).map(key => `${key} = ?`).join(', ');
-        const values = Object.values(updates);
-        
-        await connection.execute(
-          `UPDATE proteins SET ${setClause} WHERE id = ?`,
-          [...values, id]
-        );
-        
-        const [rows] = await connection.execute(
-          'SELECT * FROM proteins WHERE id = ?',
-          [id]
-        );
-        
-        return (rows as any[])[0] as Protein;
-      } finally {
-        connection.release();
-      }
+      // Mock implementation
+      console.log('Mock: Updating protein', { id, updates });
+      
+      const updatedProtein = {
+        id,
+        ...updates,
+        updated_at: new Date().toISOString()
+      };
+      
+      return updatedProtein;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['proteins'] });
       toast({
         title: "Success",
-        description: "Protein updated successfully",
+        description: "Protein updated successfully (mock)",
       });
     },
     onError: (error) => {
@@ -159,18 +117,14 @@ export const useDeleteProtein = () => {
   
   return useMutation({
     mutationFn: async (id: string) => {
-      const connection = await db.getConnection();
-      try {
-        await connection.execute('DELETE FROM proteins WHERE id = ?', [id]);
-      } finally {
-        connection.release();
-      }
+      // Mock implementation
+      console.log('Mock: Deleting protein', id);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['proteins'] });
       toast({
         title: "Success",
-        description: "Protein deleted successfully",
+        description: "Protein deleted successfully (mock)",
       });
     },
     onError: (error) => {

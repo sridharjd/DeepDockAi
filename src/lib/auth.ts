@@ -1,8 +1,7 @@
 
 import bcrypt from 'bcryptjs';
-import { db } from './mysql';
+import { mockDb } from './mockDatabase';
 import { v4 as uuidv4 } from 'uuid';
-import { RowDataPacket } from 'mysql2';
 
 export interface User {
   id: string;
@@ -36,13 +35,13 @@ export class AuthService {
   }
 
   static async signUp(email: string, password: string, fullName?: string): Promise<{ user: User; session: Session }> {
-    const connection = await db.getConnection();
+    const connection = await mockDb.getConnection();
     
     try {
       await connection.beginTransaction();
       
       // Check if user already exists
-      const [existingUsers] = await connection.execute<RowDataPacket[]>(
+      const [existingUsers] = await connection.execute(
         'SELECT id FROM users WHERE email = ?',
         [email]
       );
@@ -77,7 +76,7 @@ export class AuthService {
       
       await connection.commit();
       
-      const [users] = await connection.execute<RowDataPacket[]>(
+      const [users] = await connection.execute(
         'SELECT id, email, full_name, avatar_url, email_verified, created_at, updated_at FROM users WHERE id = ?',
         [userId]
       );
@@ -101,10 +100,10 @@ export class AuthService {
   }
 
   static async signIn(email: string, password: string): Promise<{ user: User; session: Session }> {
-    const connection = await db.getConnection();
+    const connection = await mockDb.getConnection();
     
     try {
-      const [users] = await connection.execute<RowDataPacket[]>(
+      const [users] = await connection.execute(
         'SELECT id, email, password_hash, full_name, avatar_url, email_verified, created_at, updated_at FROM users WHERE email = ?',
         [email]
       );
@@ -152,10 +151,10 @@ export class AuthService {
   }
 
   static async validateSession(token: string): Promise<User | null> {
-    const connection = await db.getConnection();
+    const connection = await mockDb.getConnection();
     
     try {
-      const [sessions] = await connection.execute<RowDataPacket[]>(`
+      const [sessions] = await connection.execute(`
         SELECT u.id, u.email, u.full_name, u.avatar_url, u.email_verified, u.created_at, u.updated_at
         FROM user_sessions s
         JOIN users u ON s.user_id = u.id
@@ -170,7 +169,7 @@ export class AuthService {
   }
 
   static async signOut(token: string): Promise<void> {
-    const connection = await db.getConnection();
+    const connection = await mockDb.getConnection();
     
     try {
       await connection.execute(
