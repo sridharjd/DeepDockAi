@@ -115,7 +115,7 @@ const Navigation = () => {
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="sm">
                     <User className="h-4 w-4 mr-2" />
-                    {user.user_metadata?.full_name || user.email}
+                    {user.full_name || user.email}
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="bg-white">

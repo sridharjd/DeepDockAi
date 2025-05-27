@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { db } from '@/lib/mysql';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
+import { RowDataPacket } from 'mysql2';
 
 export interface Organization {
   id: string;
@@ -32,7 +33,7 @@ export const useUserOrganizations = () => {
       
       const connection = await db.getConnection();
       try {
-        const [rows] = await connection.execute(`
+        const [rows] = await connection.execute<RowDataPacket[]>(`
           SELECT o.id as organization_id, o.name as organization_name, om.role as user_role, om.joined_at
           FROM organizations o
           JOIN organization_members om ON o.id = om.organization_id
@@ -78,12 +79,12 @@ export const useCreateOrganization = () => {
         
         await connection.commit();
         
-        const [rows] = await connection.execute(
+        const [rows] = await connection.execute<RowDataPacket[]>(
           'SELECT * FROM organizations WHERE id = ?',
           [orgId]
         );
         
-        return (rows as any[])[0] as Organization;
+        return rows[0] as Organization;
       } catch (error) {
         await connection.rollback();
         throw error;

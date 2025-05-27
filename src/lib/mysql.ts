@@ -7,7 +7,7 @@ const dbConfig = {
   password: import.meta.env.VITE_MYSQL_PASSWORD || '',
   database: import.meta.env.VITE_MYSQL_DATABASE || 'moldock_pro',
   port: parseInt(import.meta.env.VITE_MYSQL_PORT || '3306'),
-  ssl: import.meta.env.VITE_MYSQL_SSL === 'true' ? { rejectUnauthorized: false } : false,
+  ssl: import.meta.env.VITE_MYSQL_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
 };
 
 if (!dbConfig.host || !dbConfig.user || !dbConfig.database) {
