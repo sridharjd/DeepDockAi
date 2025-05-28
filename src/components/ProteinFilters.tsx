@@ -67,7 +67,7 @@ const ProteinFilters = () => {
                 <SelectValue placeholder="All methods" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="">All methods</SelectItem>
+                <SelectItem value="all">All methods</SelectItem>
                 <SelectItem value="x-ray">X-ray Crystallography</SelectItem>
                 <SelectItem value="nmr">NMR Spectroscopy</SelectItem>
                 <SelectItem value="cryo-em">Cryo-EM</SelectItem>
@@ -83,7 +83,7 @@ const ProteinFilters = () => {
                 <SelectValue placeholder="All organisms" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="">All organisms</SelectItem>
+                <SelectItem value="all">All organisms</SelectItem>
                 <SelectItem value="homo-sapiens">Homo sapiens</SelectItem>
                 <SelectItem value="escherichia-coli">Escherichia coli</SelectItem>
                 <SelectItem value="mus-musculus">Mus musculus</SelectItem>

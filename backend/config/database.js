@@ -1,4 +1,3 @@
-
 const mysql = require('mysql2/promise');
 require('dotenv').config();
 
@@ -26,5 +25,8 @@ const testConnection = async () => {
     process.exit(1);
   }
 };
+
+// Call testConnection when the module is loaded
+testConnection();
 
 module.exports = { pool, testConnection };

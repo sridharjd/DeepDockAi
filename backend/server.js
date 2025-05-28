@@ -1,14 +1,10 @@
-
+const http = require('http');
+const { Server } = require('socket.io');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 require('dotenv').config();
-// server.js (add after dotenv)
-require('dotenv').config();
-console.log('JWT_SECRET:', process.env.JWT_SECRET); // Debug log
-console.log('JWT_EXPIRES_IN:', process.env.JWT_EXPIRES_IN); // Debug log
-
 
 const { testConnection } = require('./config/database');
 const authRoutes = require('./routes/auth');
@@ -18,67 +14,129 @@ const jobRoutes = require('./routes/jobs');
 const organizationRoutes = require('./routes/organizations');
 
 const app = express();
-const PORT = process.env.PORT || 5000;
+const server = http.createServer(app);
 
-// Security middleware
+const allowedOrigins = [
+  process.env.FRONTEND_URL,
+  'http://localhost:8080',
+  'http://localhost:3000'
+].filter(Boolean);
+
+const io = new Server(server, {
+  cors: {
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        console.warn(`CORS rejected origin: ${origin}`);
+        callback(new Error('Not allowed by CORS'));
+      }
+    },
+    methods: ['GET', 'POST'],
+    credentials: true
+  }
+});
+
+// Security middleware, CORS, and other middleware setup
 app.use(helmet());
-
-// Rate limiting
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100 // limit each IP to 100 requests per windowMs
+  max: 100, // Limit each IP to 100 requests per windowMs
+  message: 'Too many requests from this IP, please try again later.'
 });
 app.use(limiter);
-
-// CORS configuration
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:8080',
-  credentials: true
+  origin: (origin, callback) => {
+    if (!origin || allowedOrigins.includes(origin)) {
+      callback(null, true);
+    } else {
+      console.warn(`CORS rejected origin: ${origin}`);
+      callback(new Error('Not allowed by CORS'));
+    }
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization']
 }));
-
-// Body parsing middleware
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Routes
 app.use('/api/auth', authRoutes);
-app.use('/api/proteins', proteinRoutes);
+app.use('/api/proteins', proteinRoutes(io));
 app.use('/api/ligands', ligandRoutes);
 app.use('/api/jobs', jobRoutes);
 app.use('/api/organizations', organizationRoutes);
 
+// Socket.IO connection
+io.on('connection', (socket) => {
+  console.log('Client connected:', socket.id);
+  socket.on('join', (userId) => {
+    socket.join(userId);
+    console.log(`User ${userId} joined room`);
+  });
+  socket.on('leave', (userId) => {
+    socket.leave(userId);
+    console.log(`User ${userId} left room`);
+  });
+  socket.on('disconnect', () => {
+    console.log('Client disconnected:', socket.id);
+  });
+});
+
 // Health check endpoint
-app.get('/api/health', (req, res) => {
-  res.json({ 
-    status: 'OK', 
+app.get('/api/health', async (req, res) => {
+  let dbStatus = 'OK';
+  try {
+    await testConnection();
+  } catch (error) {
+    console.error('Database health check failed:', error.message);
+    dbStatus = 'FAILED';
+  }
+
+  res.json({
+    status: 'OK',
     message: 'MolDock Pro Backend Server',
+    timestamp: new Date().toISOString(),
+    database: dbStatus,
+    environment: process.env.NODE_ENV || 'development',
+    port: process.env.PORT || 5000
+  });
+});
+
+// Global error handler
+app.use((err, req, res, next) => {
+  console.error(`Error in ${req.method} ${req.originalUrl}:`, err.stack);
+  res.status(500).json({
+    error: 'Internal Server Error',
+    message: err.message,
     timestamp: new Date().toISOString()
   });
 });
 
-// Error handling middleware
-app.use((err, req, res, next) => {
-  console.error(err.stack);
-  res.status(500).json({ error: 'Something went wrong!' });
-});
-
-// 404 handler
+// Handle 404
 app.use('*', (req, res) => {
-  res.status(404).json({ error: 'Route not found' });
+  res.status(404).json({
+    error: 'Route not found',
+    path: req.originalUrl,
+    method: req.method
+  });
 });
 
-// Start server
 const startServer = async () => {
   try {
     await testConnection();
-    app.listen(PORT, () => {
-      console.log(`🚀 Server running on port ${PORT}`);
-      console.log(`📖 API Documentation: http://localhost:${PORT}/api/health`);
+    const port = process.env.PORT || 5000;
+    server.listen(port, () => {
+      console.log(`🚀 Server running on port ${port}`);
+      console.log(`📖 API Documentation: http://localhost:${port}/api/health`);
     });
   } catch (error) {
-    console.error('Failed to start server:', error);
+    console.error('Failed to start server:', error.message);
     process.exit(1);
   }
 };
 
 startServer();
+
+module.exports = { server };

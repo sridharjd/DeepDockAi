@@ -4,7 +4,7 @@ const jwt = require('jsonwebtoken');
 const { v4: uuidv4 } = require('uuid');
 const { pool } = require('../config/database');
 const authenticateToken = require('../middleware/auth');
-
+const API_BASE_URL = 'http://localhost:5000/api';
 const router = express.Router();
 
 // Sign Up
