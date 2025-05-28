@@ -1,19 +1,24 @@
+
 import React, { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Filter, RotateCcw, CheckCircle } from 'lucide-react';
+import { Filter, RotateCcw, CheckCircle, Calculator } from 'lucide-react';
 
 interface MolecularFiltersProps {
   onFiltersChange?: (filters: any) => void;
+  onApplyFilters?: (filters: any) => void;
   showApplyButton?: boolean;
+  isApplying?: boolean;
 }
 
 const MolecularFilters: React.FC<MolecularFiltersProps> = ({
   onFiltersChange,
+  onApplyFilters,
   showApplyButton = true,
+  isApplying = false,
 }) => {
   const [filters, setFilters] = useState({
     mw_min: '',
@@ -23,6 +28,7 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
     hbd_max: '',
     hba_max: '',
     rotatable_bonds_max: '',
+    tpsa_max: '',
     lipinski_compliant: false,
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -30,7 +36,7 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
 
   const validateFilters = (newFilters: typeof filters) => {
     const newErrors: Record<string, string> = {};
-    const numericFields = ['mw_min', 'mw_max', 'logp_min', 'logp_max', 'hbd_max', 'hba_max', 'rotatable_bonds_max'];
+    const numericFields = ['mw_min', 'mw_max', 'logp_min', 'logp_max', 'hbd_max', 'hba_max', 'rotatable_bonds_max', 'tpsa_max'];
 
     numericFields.forEach(field => {
       if (newFilters[field] && isNaN(Number(newFilters[field]))) {
@@ -80,6 +86,7 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
       hbd_max: '5',
       hba_max: '10',
       rotatable_bonds_max: '',
+      tpsa_max: '140',
       lipinski_compliant: true,
     }, 'lipinski');
   };
@@ -93,6 +100,7 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
       hbd_max: '6',
       hba_max: '12',
       rotatable_bonds_max: '10',
+      tpsa_max: '200',
       lipinski_compliant: false,
     }, 'druglike');
   };
@@ -106,6 +114,7 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
       hbd_max: '3',
       hba_max: '7',
       rotatable_bonds_max: '7',
+      tpsa_max: '100',
       lipinski_compliant: false,
     }, 'leadlike');
   };
@@ -119,6 +128,7 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
       hbd_max: '',
       hba_max: '',
       rotatable_bonds_max: '',
+      tpsa_max: '',
       lipinski_compliant: false,
     };
     setFilters(emptyFilters);
@@ -126,6 +136,14 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
     setErrors({});
     onFiltersChange?.(emptyFilters);
   };
+
+  const handleApplyFilters = () => {
+    if (Object.keys(errors).length === 0) {
+      onApplyFilters?.(filters);
+    }
+  };
+
+  const hasActiveFilters = Object.values(filters).some(val => val !== '' && val !== false);
 
   return (
     <Card className="border-0 bg-white/60 backdrop-blur-sm">
@@ -258,6 +276,32 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
             />
             {errors.rotatable_bonds_max && <p className="text-red-500 text-xs mt-1">{errors.rotatable_bonds_max}</p>}
           </div>
+
+          <div>
+            <Label htmlFor="tpsa" className="text-sm font-medium">
+              TPSA (Topological Polar Surface Area)
+            </Label>
+            <Input
+              value={filters.tpsa_max}
+              onChange={(e) => handleFilterChange('tpsa_max', e.target.value)}
+              placeholder="Max (140)"
+              className={`bg-white/80 text-sm ${errors.tpsa_max ? 'border-red-500' : ''}`}
+            />
+            {errors.tpsa_max && <p className="text-red-500 text-xs mt-1">{errors.tpsa_max}</p>}
+          </div>
+
+          <div className="flex items-center space-x-2">
+            <input
+              type="checkbox"
+              id="lipinski"
+              checked={filters.lipinski_compliant}
+              onChange={(e) => handleFilterChange('lipinski_compliant', e.target.checked)}
+              className="rounded"
+            />
+            <Label htmlFor="lipinski" className="text-sm">
+              Lipinski Rule of Five Compliant Only
+            </Label>
+          </div>
         </div>
 
         {showApplyButton && (
@@ -265,11 +309,20 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
             <Button
               size="sm"
               className="flex-1 bg-blue-600 hover:bg-blue-700 text-xs"
-              disabled={Object.keys(errors).length > 0}
-              onClick={() => onFiltersChange?.(filters)}
+              disabled={Object.keys(errors).length > 0 || isApplying}
+              onClick={handleApplyFilters}
             >
-              <Filter className="h-3 w-3 mr-1" />
-              Apply Filters
+              {isApplying ? (
+                <>
+                  <Calculator className="h-3 w-3 mr-1 animate-spin" />
+                  Applying...
+                </>
+              ) : (
+                <>
+                  <Filter className="h-3 w-3 mr-1" />
+                  Apply Filters {hasActiveFilters && `(${Object.values(filters).filter(v => v !== '' && v !== false).length})`}
+                </>
+              )}
             </Button>
             <Button size="sm" variant="outline" className="text-xs" onClick={resetFilters}>
               <RotateCcw className="h-3 w-3" />
@@ -287,6 +340,8 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
           • HBD ≤ 5
           <br />
           • HBA ≤ 10
+          <br />
+          • TPSA ≤ 140 Ų
         </div>
       </CardContent>
     </Card>

@@ -1,20 +1,23 @@
 import React, { useState, useEffect } from 'react';
-import { io as socketIO } from 'socket.io-client';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { io, Socket } from 'socket.io-client';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Progress } from '@/components/ui/progress';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Upload, Database, Settings, CheckCircle, AlertCircle, Play, Download } from 'lucide-react';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { Upload, Database, Settings, Play, CheckCircle, Loader2, AlertCircle } from 'lucide-react';
 import { useProteins, useCreateProtein } from '@/hooks/useProteins';
+import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
+import { useQueryClient } from '@tanstack/react-query';
 import FileUploader from '@/components/FileUploader';
+import ProteinFilters from '@/components/ProteinFilters';
+import ProteinTable from '@/components/ProteinTable';
+import ProteinVisualization from '@/components/ProteinVisualization';
 
 interface ProteinPreparationWorkflowProps {
-  organizationId: string;
+  organizationId?: string;
 }
 
 const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({ organizationId }) => {
@@ -29,13 +32,15 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
   const [ligandNameInput, setLigandNameInput] = useState('');
   const [ligands, setLigands] = useState<any[]>([]);
   const [selectedLigands, setSelectedLigands] = useState<string[]>([]);
-  const [socket, setSocket] = useState<any>(null);
+  const [socket, setSocket] = useState<Socket | null>(null);
   const [jobStatus, setJobStatus] = useState<string | null>(null);
 
   const { data: proteins, isLoading: isLoadingProteins } = useProteins();
   const createProtein = useCreateProtein();
   // const updateProtein = useUpdateProtein();
   const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
 
   const handlePdbFileUpload = (file: File) => {
     const reader = new FileReader();
@@ -47,7 +52,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
   };
 
   useEffect(() => {
-    const newSocket = socketIO(import.meta.env.VITE_API_URL || 'http://localhost:5000', {
+    const newSocket = io(import.meta.env.VITE_API_URL || 'http://localhost:5000', {
       transports: ['websocket'],
       withCredentials: true,
     });

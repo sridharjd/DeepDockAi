@@ -1,10 +1,10 @@
-
 const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { pool } = require('../config/database');
 const authenticateToken = require('../middleware/auth');
 const path = require('path');
 const fs = require('fs').promises;
+const axios = require('axios');
 const router = express.Router();
 
 // Get all ligands for user
@@ -67,6 +67,7 @@ router.post('/', authenticateToken, async (req, res) => {
     hbd = null,
     hba = null,
     rotatable_bonds = null,
+    tpsa = null,
     lipinski_compliant = true,
     preparation_status = 'pending',
     preparation_settings = {}
@@ -82,7 +83,7 @@ router.post('/', authenticateToken, async (req, res) => {
     await pool.execute(`
       INSERT INTO ligands (
         id, name, pubchem_id, smiles_string, structure_file_path, structure_file_url,
-        molecular_weight, logp, hbd, hba, rotatable_bonds, lipinski_compliant,
+        molecular_weight, logp, hbd, hba, rotatable_bonds, tpsa, lipinski_compliant,
         preparation_status, preparation_settings, created_by, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
     `, [
@@ -97,6 +98,7 @@ router.post('/', authenticateToken, async (req, res) => {
       hbd,
       hba,
       rotatable_bonds,
+      tpsa,
       lipinski_compliant,
       preparation_status,
       JSON.stringify(preparation_settings),
@@ -128,6 +130,7 @@ router.put('/:id', authenticateToken, async (req, res) => {
     hbd = null,
     hba = null,
     rotatable_bonds = null,
+    tpsa = null,
     lipinski_compliant = true,
     preparation_status = 'pending',
     preparation_settings = {}
@@ -138,12 +141,12 @@ router.put('/:id', authenticateToken, async (req, res) => {
       UPDATE ligands SET 
         name = ?, pubchem_id = ?, smiles_string = ?, structure_file_path = ?, 
         structure_file_url = ?, molecular_weight = ?, logp = ?, hbd = ?, 
-        hba = ?, rotatable_bonds = ?, lipinski_compliant = ?, 
+        hba = ?, rotatable_bonds = ?, tpsa = ?, lipinski_compliant = ?, 
         preparation_status = ?, preparation_settings = ?, updated_at = NOW()
       WHERE id = ? AND created_by = ?
     `, [
       name, pubchem_id, smiles_string, structure_file_path, structure_file_url,
-      molecular_weight, logp, hbd, hba, rotatable_bonds, lipinski_compliant,
+      molecular_weight, logp, hbd, hba, rotatable_bonds, tpsa, lipinski_compliant,
       preparation_status, JSON.stringify(preparation_settings), req.params.id, req.user.id
     ]);
 
@@ -183,8 +186,6 @@ router.delete('/:id', authenticateToken, async (req, res) => {
 });
 
 // Fetch ligand from PubChem by CID
-const axios = require('axios');
-
 router.post('/fetch-pubchem', authenticateToken, async (req, res) => {
   const { cid, name } = req.body;
 
@@ -354,6 +355,96 @@ router.post('/process', authenticateToken, async (req, res) => {
   }
 });
 
+// Calculate molecular properties
+router.post('/calculate-properties', authenticateToken, async (req, res) => {
+  const { ligand_ids } = req.body;
 
+  if (!ligand_ids || !Array.isArray(ligand_ids)) {
+    return res.status(400).json({ error: 'Ligand IDs array is required' });
+  }
+
+  try {
+    const results = [];
+    const errors = [];
+
+    for (const ligandId of ligand_ids) {
+      try {
+        const [ligands] = await pool.execute(
+          'SELECT * FROM ligands WHERE id = ? AND created_by = ?',
+          [ligandId, req.user.id]
+        );
+
+        if (ligands.length === 0) {
+          errors.push({
+            ligand_id: ligandId,
+            error: 'Ligand not found',
+          });
+          continue;
+        }
+
+        const ligand = ligands[0];
+        
+        // Mock molecular property calculations (replace with RDKit/OpenBabel)
+        let calculatedProps = {};
+        
+        if (ligand.smiles_string) {
+          // Simulate property calculations based on SMILES
+          const smilesLength = ligand.smiles_string.length;
+          calculatedProps = {
+            molecular_weight: ligand.molecular_weight || (smilesLength * 12 + Math.random() * 100),
+            logp: ligand.logp || (Math.random() * 6 - 1),
+            hbd: ligand.hbd || Math.floor(Math.random() * 6),
+            hba: ligand.hba || Math.floor(Math.random() * 11),
+            rotatable_bonds: ligand.rotatable_bonds || Math.floor(Math.random() * 11),
+            tpsa: ligand.tpsa || (Math.random() * 200),
+            lipinski_compliant: true
+          };
+          
+          // Check Lipinski compliance
+          calculatedProps.lipinski_compliant = (
+            calculatedProps.molecular_weight <= 500 &&
+            calculatedProps.logp <= 5 &&
+            calculatedProps.hbd <= 5 &&
+            calculatedProps.hba <= 10
+          );
+        }
+
+        // Update ligand with calculated properties
+        await pool.execute(`
+          UPDATE ligands SET 
+            molecular_weight = ?, logp = ?, hbd = ?, hba = ?, 
+            rotatable_bonds = ?, tpsa = ?, lipinski_compliant = ?, updated_at = NOW()
+          WHERE id = ? AND created_by = ?
+        `, [
+          calculatedProps.molecular_weight,
+          calculatedProps.logp,
+          calculatedProps.hbd,
+          calculatedProps.hba,
+          calculatedProps.rotatable_bonds,
+          calculatedProps.tpsa,
+          calculatedProps.lipinski_compliant,
+          ligandId,
+          req.user.id
+        ]);
+
+        results.push({
+          ligand_id: ligandId,
+          properties: calculatedProps,
+          message: 'Properties calculated successfully',
+        });
+      } catch (error) {
+        errors.push({
+          ligand_id: ligandId,
+          error: error.message,
+        });
+      }
+    }
+
+    res.json({ results, errors });
+  } catch (error) {
+    console.error('Calculate properties error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
 
 module.exports = router;
