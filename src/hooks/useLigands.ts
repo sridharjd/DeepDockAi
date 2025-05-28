@@ -1,4 +1,4 @@
-
+// useLigands.ts
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
@@ -34,7 +34,7 @@ export const useLigands = () => {
     queryKey: ['ligands', user?.id],
     queryFn: () => apiClient.getLigands(),
     enabled: !!user,
-    refetchInterval: 5000,
+    refetchInterval: 1000,
   });
 };
 
@@ -55,7 +55,7 @@ export const useCreateLigand = () => {
         description: "Ligand created successfully",
       });
     },
-    onError: (error) => {
+    onError: (error: Error) => {
       toast({
         variant: "destructive",
         title: "Error",
@@ -80,7 +80,7 @@ export const useUpdateLigand = () => {
         description: "Ligand updated successfully",
       });
     },
-    onError: (error) => {
+    onError: (error: Error) => {
       toast({
         variant: "destructive",
         title: "Error",
@@ -105,7 +105,7 @@ export const useDeleteLigand = () => {
         description: "Ligand deleted successfully",
       });
     },
-    onError: (error) => {
+    onError: (error: Error) => {
       toast({
         variant: "destructive",
         title: "Error",
@@ -119,8 +119,8 @@ export const useFetchFromPubChem = () => {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   
-  return useMutation({
-    mutationFn: ({ cid, name }: { cid: string; name?: string }) => {
+  return useMutation<Ligand, Error, { cid: string; name?: string }>({
+    mutationFn: ({ cid, name }) => {
       return apiClient.request('/ligands/fetch-pubchem', {
         method: 'POST',
         body: JSON.stringify({ cid, name }),
@@ -170,7 +170,7 @@ export const useProcessLigands = () => {
         });
       }
     },
-    onError: (error) => {
+    onError: (error: Error) => {
       toast({
         variant: "destructive",
         title: "Error",

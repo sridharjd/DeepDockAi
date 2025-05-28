@@ -19,11 +19,13 @@ const server = http.createServer(app);
 
 const allowedOrigins = [
   process.env.FRONTEND_URL,
-  'http://localhost:8080',
+  process.env.FRONTEND_PREVIEW_URL,
+  process.env.FRONTEND_PROD_URL,
   'http://localhost:3000',
-  'http://127.0.0.1:8080',
   'http://127.0.0.1:3000'
 ].filter(Boolean);
+
+
 
 const io = new Server(server, {
   cors: {
@@ -36,9 +38,12 @@ const io = new Server(server, {
       }
     },
     methods: ['GET', 'POST'],
-    credentials: true
-  }
+    credentials: true,
+  },
 });
+
+// Make io accessible to routes
+app.set('io', io);
 
 // Security middleware, CORS, and other middleware setup
 app.use(helmet({

@@ -3,7 +3,8 @@ const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { pool } = require('../config/database');
 const authenticateToken = require('../middleware/auth');
-
+const path = require('path');
+const fs = require('fs').promises;
 const router = express.Router();
 
 // Get all ligands for user
@@ -40,19 +41,32 @@ router.get('/:id', authenticateToken, async (req, res) => {
   }
 });
 
+router.get('/files/:filename', authenticateToken, async (req, res) => {
+  const { filename } = req.params;
+  const filePath = path.join(__dirname, '../files', filename);
+
+  try {
+    await fs.access(filePath);
+    res.download(filePath);
+  } catch (error) {
+    console.error('File download error:', error);
+    res.status(404).json({ error: 'File not found' });
+  }
+});
+
 // Create ligand
 router.post('/', authenticateToken, async (req, res) => {
   const {
     name,
-    pubchem_id,
-    smiles_string,
-    structure_file_path,
-    structure_file_url,
-    molecular_weight,
-    logp,
-    hbd,
-    hba,
-    rotatable_bonds,
+    pubchem_id = null,
+    smiles_string = null,
+    structure_file_path = null,
+    structure_file_url = null,
+    molecular_weight = null,
+    logp = null,
+    hbd = null,
+    hba = null,
+    rotatable_bonds = null,
     lipinski_compliant = true,
     preparation_status = 'pending',
     preparation_settings = {}
@@ -72,9 +86,21 @@ router.post('/', authenticateToken, async (req, res) => {
         preparation_status, preparation_settings, created_by, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
     `, [
-      ligandId, name, pubchem_id, smiles_string, structure_file_path, structure_file_url,
-      molecular_weight, logp, hbd, hba, rotatable_bonds, lipinski_compliant,
-      preparation_status, JSON.stringify(preparation_settings), req.user.id
+      ligandId,
+      name,
+      pubchem_id,
+      smiles_string,
+      structure_file_path,
+      structure_file_url,
+      molecular_weight,
+      logp,
+      hbd,
+      hba,
+      rotatable_bonds,
+      lipinski_compliant,
+      preparation_status,
+      JSON.stringify(preparation_settings),
+      req.user.id
     ]);
     
     const [ligands] = await pool.execute(
@@ -93,18 +119,18 @@ router.post('/', authenticateToken, async (req, res) => {
 router.put('/:id', authenticateToken, async (req, res) => {
   const {
     name,
-    pubchem_id,
-    smiles_string,
-    structure_file_path,
-    structure_file_url,
-    molecular_weight,
-    logp,
-    hbd,
-    hba,
-    rotatable_bonds,
-    lipinski_compliant,
-    preparation_status,
-    preparation_settings
+    pubchem_id = null,
+    smiles_string = null,
+    structure_file_path = null,
+    structure_file_url = null,
+    molecular_weight = null,
+    logp = null,
+    hbd = null,
+    hba = null,
+    rotatable_bonds = null,
+    lipinski_compliant = true,
+    preparation_status = 'pending',
+    preparation_settings = {}
   } = req.body;
 
   try {
@@ -157,40 +183,53 @@ router.delete('/:id', authenticateToken, async (req, res) => {
 });
 
 // Fetch ligand from PubChem by CID
+const axios = require('axios');
+
 router.post('/fetch-pubchem', authenticateToken, async (req, res) => {
   const { cid, name } = req.body;
 
-  if (!cid) {
-    return res.status(400).json({ error: 'PubChem CID is required' });
+  if (!cid || !/^\d+$/.test(cid)) {
+    return res.status(400).json({ error: 'Valid PubChem CID is required' });
   }
 
   try {
-    // This would typically fetch from PubChem API
-    // For now, we'll create a placeholder
+    // Fetch from PubChem API
+    const response = await axios.get(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${cid}/property/MolecularWeight,CanonicalSMILES,HBondDonorCount,HBondAcceptorCount,XLogP,RotatableBondCount/JSON`);
+    const compound = response.data.PropertyTable.Properties[0];
+
     const ligandId = uuidv4();
     const ligandName = name || `PubChem CID ${cid}`;
-    
+
     await pool.execute(`
       INSERT INTO ligands (
-        id, name, pubchem_id, preparation_status, created_by, created_at, updated_at
-      ) VALUES (?, ?, ?, 'pending', ?, NOW(), NOW())
-    `, [ligandId, ligandName, cid, req.user.id]);
-    
-    const [ligands] = await pool.execute(
-      'SELECT * FROM ligands WHERE id = ?',
-      [ligandId]
-    );
-    
+        id, name, pubchem_id, smiles_string, molecular_weight, logp, hbd, hba, rotatable_bonds,
+        preparation_status, created_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, NOW(), NOW())
+    `, [
+      ligandId,
+      ligandName,
+      cid,
+      compound.CanonicalSMILES,
+      compound.MolecularWeight,
+      compound.XLogP || null,
+      compound.HBondDonorCount,
+      compound.HBondAcceptorCount,
+      compound.RotatableBondCount,
+      req.user.id,
+    ]);
+
+    const [ligands] = await pool.execute('SELECT * FROM ligands WHERE id = ?', [ligandId]);
     res.status(201).json(ligands[0]);
   } catch (error) {
     console.error('Fetch PubChem ligand error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(500).json({ error: 'Failed to fetch from PubChem' });
   }
 });
 
 // Process ligands with molecular filters
 router.post('/process', authenticateToken, async (req, res) => {
-  const { ligand_ids, filters } = req.body;
+  const { ligand_ids, filters, preparation_settings } = req.body;
+  const io = req.app.get('io'); // Access Socket.IO instance
 
   if (!ligand_ids || !Array.isArray(ligand_ids)) {
     return res.status(400).json({ error: 'Ligand IDs array is required' });
@@ -200,34 +239,110 @@ router.post('/process', authenticateToken, async (req, res) => {
     const results = [];
     const errors = [];
 
+    const validFormats = ['SDF', 'MOL2', 'PDBQT'];
+    if (preparation_settings && !validFormats.includes(preparation_settings.output_format)) {
+      return res.status(400).json({ error: 'Invalid output format' });
+    }
+
+    let filterQuery = '';
+    const filterParams = [];
+    if (filters) {
+      const conditions = [];
+      if (filters.mw_min) {
+        conditions.push('molecular_weight >= ?');
+        filterParams.push(Number(filters.mw_min));
+      }
+      if (filters.mw_max) {
+        conditions.push('molecular_weight <= ?');
+        filterParams.push(Number(filters.mw_max));
+      }
+      if (filters.logp_min) {
+        conditions.push('logp >= ?');
+        filterParams.push(Number(filters.logp_min));
+      }
+      if (filters.logp_max) {
+        conditions.push('logp <= ?');
+        filterParams.push(Number(filters.logp_max));
+      }
+      if (filters.hbd_max) {
+        conditions.push('hbd <= ?');
+        filterParams.push(Number(filters.hbd_max));
+      }
+      if (filters.hba_max) {
+        conditions.push('hba <= ?');
+        filterParams.push(Number(filters.hba_max));
+      }
+      if (filters.rotatable_bonds_max) {
+        conditions.push('rotatable_bonds <= ?');
+        filterParams.push(Number(filters.rotatable_bonds_max));
+      }
+      if (filters.lipinski_compliant) {
+        conditions.push('lipinski_compliant = ?');
+        filterParams.push(true);
+      }
+      if (conditions.length > 0) {
+        filterQuery = 'AND ' + conditions.join(' AND ');
+      }
+    }
+
     for (const ligandId of ligand_ids) {
       try {
-        // Update ligand status to processing
-        await pool.execute(
-          'UPDATE ligands SET preparation_status = ? WHERE id = ? AND created_by = ?',
-          ['processing', ligandId, req.user.id]
+        const [ligands] = await pool.execute(
+          `SELECT * FROM ligands WHERE id = ? AND created_by = ? ${filterQuery}`,
+          [ligandId, req.user.id, ...filterParams]
         );
 
-        // Simulate processing (would be actual molecular processing)
+        if (ligands.length === 0) {
+          errors.push({
+            ligand_id: ligandId,
+            error: 'Ligand not found or does not meet filter criteria',
+          });
+          continue;
+        }
+
+        await pool.execute(
+          'UPDATE ligands SET preparation_status = ?, preparation_settings = ? WHERE id = ? AND created_by = ?',
+          ['processing', JSON.stringify(preparation_settings || {}), ligandId, req.user.id]
+        );
+
+        io.to(req.user.id).emit('ligandStatusUpdate', {
+          ligand_id: ligandId,
+          status: 'processing',
+        });
+
+        // Simulate processing (replace with OpenBabel/RDKit logic)
         setTimeout(async () => {
           try {
+            const outputFile = `${ligandId}.${preparation_settings?.output_format?.toLowerCase() || 'sdf'}`;
+            await pool.execute(
+              'UPDATE ligands SET preparation_status = ?, structure_file_path = ? WHERE id = ? AND created_by = ?',
+              ['completed', outputFile, ligandId, req.user.id]
+            );
+            io.to(req.user.id).emit('ligandStatusUpdate', {
+              ligand_id: ligandId,
+              status: 'completed',
+            });
+          } catch (error) {
+            console.error('Error processing ligand:', error);
             await pool.execute(
               'UPDATE ligands SET preparation_status = ? WHERE id = ? AND created_by = ?',
-              ['completed', ligandId, req.user.id]
+              ['failed', ligandId, req.user.id]
             );
-          } catch (error) {
-            console.error('Error updating ligand status:', error);
+            io.to(req.user.id).emit('ligandStatusUpdate', {
+              ligand_id: ligandId,
+              status: 'failed',
+            });
           }
         }, 2000);
 
         results.push({
           ligand_id: ligandId,
-          message: 'Ligand processing started successfully'
+          message: 'Ligand processing started successfully',
         });
       } catch (error) {
         errors.push({
           ligand_id: ligandId,
-          error: error.message
+          error: error.message,
         });
       }
     }
@@ -238,5 +353,7 @@ router.post('/process', authenticateToken, async (req, res) => {
     res.status(500).json({ error: 'Internal server error' });
   }
 });
+
+
 
 module.exports = router;

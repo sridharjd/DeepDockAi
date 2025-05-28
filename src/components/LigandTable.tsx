@@ -1,56 +1,70 @@
-
-import React from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import React, { useState, useMemo} from 'react';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Eye, Download, Atom } from 'lucide-react';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Eye, Download, Atom, RefreshCw } from 'lucide-react';
+import { useLigands, useProcessLigands } from '@/hooks/useLigands';
+import { useToast } from '@/hooks/use-toast';
 
 const LigandTable = () => {
-  const sampleData = [
-    {
-      id: 'CID_2244',
-      name: 'Aspirin',
-      smiles: 'CC(=O)OC1=CC=CC=C1C(=O)O',
-      mw: '180.16',
-      logp: '1.19',
-      hbd: '1',
-      hba: '4',
-      status: 'Processed',
-    },
-    {
-      id: 'CID_5090',
-      name: 'Ibuprofen',
-      smiles: 'CC(C)CC1=CC=C(C=C1)C(C)C(=O)O',
-      mw: '206.28',
-      logp: '3.97',
-      hbd: '1',
-      hba: '2',
-      status: 'Processing',
-    },
-    {
-      id: 'CID_1983',
-      name: 'Acetaminophen',
-      smiles: 'CC(=O)NC1=CC=C(C=C1)O',
-      mw: '151.16',
-      logp: '0.46',
-      hbd: '2',
-      hba: '2',
-      status: 'Processed',
-    },
-  ];
+  const { data: ligands, isLoading } = useLigands();
+  const processLigands = useProcessLigands();
+  const { toast } = useToast();
+  const [sortField, setSortField] = useState<keyof Ligand>('name');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [filterStatus, setFilterStatus] = useState<string>('all');
+
+  const handleSort = (field: keyof Ligand) => {
+    if (field === sortField) {
+      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortField(field);
+      setSortOrder('asc');
+    }
+  };
+
+  const sortedLigands = useMemo(() => {
+    if (!ligands) return [];
+    let filtered = ligands;
+    if (filterStatus !== 'all') {
+      filtered = ligands.filter(ligand => ligand.preparation_status === filterStatus);
+    }
+    return filtered.sort((a, b) => {
+      const aValue = a[sortField] ?? '';
+      const bValue = b[sortField] ?? '';
+      if (typeof aValue === 'number' && typeof bValue === 'number') {
+        return sortOrder === 'asc' ? aValue - bValue : bValue - aValue;
+      }
+      return sortOrder === 'asc'
+        ? String(aValue).localeCompare(String(bValue))
+        : String(bValue).localeCompare(String(aValue));
+    });
+  }, [ligands, sortField, sortOrder, filterStatus]);
+
+  const handleRetry = (ligandId: string) => {
+    processLigands.mutate({
+      ligand_ids: [ligandId],
+      filters: {},
+    });
+  };
 
   const getStatusColor = (status: string) => {
     switch (status) {
-      case 'Processed':
+      case 'completed':
         return 'bg-green-100 text-green-700 hover:bg-green-200';
-      case 'Processing':
+      case 'processing':
         return 'bg-yellow-100 text-yellow-700 hover:bg-yellow-200';
-      case 'Failed':
+      case 'failed':
         return 'bg-red-100 text-red-700 hover:bg-red-200';
       default:
         return 'bg-slate-100 text-slate-700 hover:bg-slate-200';
     }
   };
+
+  if (isLoading) {
+    return <div>Loading ligands...</div>;
+  }
 
   return (
     <Card className="border-0 bg-white/60 backdrop-blur-sm">
@@ -62,63 +76,100 @@ const LigandTable = () => {
         <CardDescription>
           View and manage your processed ligand compounds
         </CardDescription>
+        <div className="flex space-x-2">
+          <select
+            value={filterStatus}
+            onChange={(e) => setFilterStatus(e.target.value)}
+            className="border rounded px-2 py-1"
+          >
+            <option value="all">All Statuses</option>
+            <option value="pending">Pending</option>
+            <option value="processing">Processing</option>
+            <option value="completed">Completed</option>
+            <option value="failed">Failed</option>
+          </select>
+        </div>
       </CardHeader>
       <CardContent>
         <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-slate-200">
-                <th className="text-left py-3 px-2 font-medium text-slate-600">Compound</th>
-                <th className="text-left py-3 px-2 font-medium text-slate-600">SMILES</th>
-                <th className="text-left py-3 px-2 font-medium text-slate-600">MW</th>
-                <th className="text-left py-3 px-2 font-medium text-slate-600">LogP</th>
-                <th className="text-left py-3 px-2 font-medium text-slate-600">HBD/HBA</th>
-                <th className="text-left py-3 px-2 font-medium text-slate-600">Status</th>
-                <th className="text-left py-3 px-2 font-medium text-slate-600">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sampleData.map((compound, index) => (
-                <tr key={index} className="border-b border-slate-100 hover:bg-blue-50/50">
-                  <td className="py-3 px-2">
+          <Table>
+            <TableHeader>
+              <TableRow className="border-b border-slate-200">
+                <TableHead onClick={() => handleSort('name')} className="cursor-pointer">
+                  Compound {sortField === 'name' && (sortOrder === 'asc' ? '↑' : '↓')}
+                </TableHead>
+                <TableHead onClick={() => handleSort('smiles_string')} className="cursor-pointer">
+                  SMILES {sortField === 'smiles_string' && (sortOrder === 'asc' ? '↑' : '↓')}
+                </TableHead>
+                <TableHead onClick={() => handleSort('molecular_weight')} className="cursor-pointer">
+                  MW {sortField === 'molecular_weight' && (sortOrder === 'asc' ? '↑' : '↓')}
+                </TableHead>
+                <TableHead onClick={() => handleSort('logp')} className="cursor-pointer">
+                  LogP {sortField === 'logp' && (sortOrder === 'asc' ? '↑' : '↓')}
+                </TableHead>
+                <TableHead>HBD/HBA</TableHead>
+                <TableHead onClick={() => handleSort('preparation_status')} className="cursor-pointer">
+                  Status {sortField === 'preparation_status' && (sortOrder === 'asc' ? '↑' : '↓')}
+                </TableHead>
+                <TableHead>Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {sortedLigands.map((compound) => (
+                <TableRow key={compound.id} className="border-b border-slate-100 hover:bg-blue-50/50">
+                  <TableCell>
                     <div>
                       <p className="font-medium text-slate-800">{compound.name}</p>
                       <p className="text-sm text-slate-500">{compound.id}</p>
                     </div>
-                  </td>
-                  <td className="py-3 px-2">
+                  </TableCell>
+                  <TableCell>
                     <code className="text-xs bg-slate-100 px-2 py-1 rounded max-w-32 block truncate">
-                      {compound.smiles}
+                      {compound.smiles_string || '-'}
                     </code>
-                  </td>
-                  <td className="py-3 px-2 text-slate-700">{compound.mw}</td>
-                  <td className="py-3 px-2 text-slate-700">{compound.logp}</td>
-                  <td className="py-3 px-2 text-slate-700">{compound.hbd}/{compound.hba}</td>
-                  <td className="py-3 px-2">
-                    <Badge className={getStatusColor(compound.status)}>
-                      {compound.status}
+                  </TableCell>
+                  <TableCell>{compound.molecular_weight || '-'}</TableCell>
+                  <TableCell>{compound.logp || '-'}</TableCell>
+                  <TableCell>{compound.hbd || '-'}/{compound.hba || '-'}</TableCell>
+                  <TableCell>
+                    <Badge className={getStatusColor(compound.preparation_status)}>
+                      {compound.preparation_status}
                     </Badge>
-                  </td>
-                  <td className="py-3 px-2">
+                  </TableCell>
+                  <TableCell>
                     <div className="flex space-x-1">
                       <Button size="sm" variant="ghost" className="h-8 w-8 p-0">
                         <Eye className="h-4 w-4" />
                       </Button>
-                      <Button size="sm" variant="ghost" className="h-8 w-8 p-0">
-                        <Download className="h-4 w-4" />
-                      </Button>
+                      {compound.structure_file_path && (
+                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0">
+                          <a href={`/api/files/${compound.structure_file_path}`} download>
+                            <Download className="h-4 w-4" />
+                          </a>
+                        </Button>
+                      )}
+                      {compound.preparation_status === 'failed' && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 w-8 p-0"
+                          onClick={() => handleRetry(compound.id)}
+                        >
+                          <RefreshCw className="h-4 w-4" />
+                        </Button>
+                      )}
                     </div>
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
-        
-        {sampleData.length === 0 && (
+
+        {sortedLigands.length === 0 && (
           <div className="text-center py-8">
             <Atom className="h-12 w-12 text-slate-300 mx-auto mb-4" />
-            <p className="text-slate-500">No ligands processed yet</p>
+            <p className="text-slate-500">No ligands found</p>
           </div>
         )}
       </CardContent>

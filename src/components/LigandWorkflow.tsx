@@ -1,18 +1,20 @@
-
-import React, { useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import React, { useState, useMemo, useEffect } from 'react';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Progress } from '@/components/ui/progress';
-import { Upload, Database, Filter, Atom, CheckCircle, Play, Loader2 } from 'lucide-react';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Upload, Database, Filter, Atom, CheckCircle, Play, Loader2, Trash2, Edit } from 'lucide-react';
 import { useLigands, useCreateLigand, useFetchFromPubChem, useProcessLigands } from '@/hooks/useLigands';
 import { useToast } from '@/hooks/use-toast';
+import { useAuth } from '@/contexts/AuthContext';
 import FileUploader from '@/components/FileUploader';
 import MolecularFilters from '@/components/MolecularFilters';
 import LigandTable from '@/components/LigandTable';
+import { io } from 'socket.io-client';
+import { useQueryClient } from '@tanstack/react-query';
 
 interface UploadedLigand {
   name: string;
@@ -22,6 +24,8 @@ interface UploadedLigand {
 }
 
 const LigandWorkflow = () => {
+  const queryClient = useQueryClient();
+  const { user } = useAuth(); // Add useAuth hook
   const [activeTab, setActiveTab] = useState('upload');
   const [uploadedLigands, setUploadedLigands] = useState<UploadedLigand[]>([]);
   const [pubchemId, setPubchemId] = useState('');
@@ -29,6 +33,17 @@ const LigandWorkflow = () => {
   const [ligandName, setLigandName] = useState('');
   const [selectedLigands, setSelectedLigands] = useState<string[]>([]);
   const [showFilters, setShowFilters] = useState(false);
+  const [editingLigandIndex, setEditingLigandIndex] = useState<number | null>(null);
+  const [filters, setFilters] = useState({
+    mw_min: '',
+    mw_max: '',
+    logp_min: '',
+    logp_max: '',
+    hbd_max: '',
+    hba_max: '',
+    rotatable_bonds_max: '',
+    lipinski_compliant: false,
+  });
 
   const { data: ligands, isLoading: ligandsLoading } = useLigands();
   const createLigand = useCreateLigand();
@@ -36,81 +51,187 @@ const LigandWorkflow = () => {
   const processLigands = useProcessLigands();
   const { toast } = useToast();
 
+  useEffect(() => {
+    if (!user) return; // Prevent Socket.IO connection if user is not authenticated
+
+    const socket = io('http://localhost:5000', {
+      withCredentials: true,
+    });
+
+    socket.on('connect', () => {
+      console.log('Connected to Socket.IO');
+      socket.emit('join', user.id);
+    });
+
+    socket.on('ligandStatusUpdate', ({ ligand_id, status }) => {
+      queryClient.invalidateQueries({ queryKey: ['ligands'] });
+      toast({
+        title: `Ligand ${ligand_id}`,
+        description: `Status updated to ${status}`,
+      });
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [queryClient, user]);
+
+  // Basic SMILES validation
+  const isValidSmiles = (smiles: string) => {
+    const smilesRegex = /^[A-Za-z0-9@+\-\[\]\(\)\\\/=]+$/;
+    return smilesRegex.test(smiles);
+  };
+
+  // Validate CSV format
+  const validateCSV = (text: string) => {
+    const lines = text.split('\n').map(line => line.trim()).filter(line => line);
+    if (lines.length < 2) return { valid: false, error: 'CSV must have at least one data row' };
+    
+    const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+    if (!headers.includes('name')) {
+      return { valid: false, error: 'CSV must include a "name" column' };
+    }
+    return { valid: true, error: '' };
+  };
+
   const handleFileUpload = (file: File) => {
-    // Parse CSV/Excel file for ligands
     const reader = new FileReader();
     reader.onload = (e) => {
       const text = e.target?.result as string;
-      const lines = text.split('\n');
+      const validation = validateCSV(text);
+      if (!validation.valid) {
+        toast({
+          variant: 'destructive',
+          title: 'Invalid CSV',
+          description: validation.error,
+        });
+        return;
+      }
+
+      const lines = text.split('\n').slice(1);
       const newLigands: UploadedLigand[] = [];
-      
-      lines.slice(1).forEach((line, index) => {
+      lines.forEach((line, index) => {
         const [name, cid, smiles] = line.split(',').map(s => s.trim());
         if (name) {
+          if (smiles && !isValidSmiles(smiles)) {
+            toast({
+              variant: 'destructive',
+              title: 'Invalid SMILES',
+              description: `Invalid SMILES string in row ${index + 2}`,
+            });
+            return;
+          }
           newLigands.push({
             name,
             pubchem_id: cid || undefined,
             smiles_string: smiles || undefined,
-            source: 'file'
+            source: 'file',
           });
         }
       });
-      
+
       setUploadedLigands(prev => [...prev, ...newLigands]);
       setShowFilters(true);
       toast({
-        title: "Success",
-        description: `Uploaded ${newLigands.length} ligands`,
+        title: 'Success',
+        description: `Uploaded ${newLigands.length} valid ligands`,
       });
     };
     reader.readAsText(file);
   };
 
   const handlePubChemFetch = async () => {
-    if (!pubchemId.trim()) return;
-    
-    try {
-      await fetchFromPubChem.mutateAsync({
-        cid: pubchemId.trim(),
-        name: ligandName.trim() || undefined
+    if (!pubchemId.trim() || !/^\d+$/.test(pubchemId.trim())) {
+      toast({
+        variant: 'destructive',
+        title: 'Invalid CID',
+        description: 'PubChem CID must be a number',
       });
-      
-      const newLigand: UploadedLigand = {
-        name: ligandName.trim() || `PubChem CID ${pubchemId}`,
-        pubchem_id: pubchemId.trim(),
-        source: 'pubchem'
-      };
-      
-      setUploadedLigands(prev => [...prev, newLigand]);
+      return;
+    }
+
+    try {
+      const response = await fetchFromPubChem.mutateAsync({
+        cid: pubchemId.trim(),
+        name: ligandName.trim() || undefined,
+      });
+
+      setUploadedLigands(prev => [
+        ...prev,
+        {
+          name: response.name || `PubChem CID ${pubchemId}`,
+          pubchem_id: response.pubchem_id,
+          smiles_string: response.smiles_string,
+          source: 'pubchem',
+        },
+      ]);
       setShowFilters(true);
       setPubchemId('');
       setLigandName('');
     } catch (error) {
       console.error('PubChem fetch error:', error);
+      toast({
+        variant: 'destructive',
+        title: 'Error',
+        description: 'Failed to fetch ligand from PubChem',
+      });
     }
   };
 
   const handleSmilesAdd = () => {
-    if (!smilesString.trim() || !ligandName.trim()) return;
-    
-    const newLigand: UploadedLigand = {
-      name: ligandName.trim(),
-      smiles_string: smilesString.trim(),
-      source: 'smiles'
-    };
-    
-    setUploadedLigands(prev => [...prev, newLigand]);
+    if (!smilesString.trim() || !ligandName.trim()) {
+      toast({
+        variant: 'destructive',
+        title: 'Missing Data',
+        description: 'Both compound name and SMILES string are required',
+      });
+      return;
+    }
+    if (!isValidSmiles(smilesString.trim())) {
+      toast({
+        variant: 'destructive',
+        title: 'Invalid SMILES',
+        description: 'Invalid SMILES string format',
+      });
+      return;
+    }
+
+    setUploadedLigands(prev => [
+      ...prev,
+      {
+        name: ligandName.trim(),
+        smiles_string: smilesString.trim(),
+        source: 'smiles',
+      },
+    ]);
     setShowFilters(true);
     setSmilesString('');
     setLigandName('');
-    
     toast({
-      title: "Success",
-      description: "SMILES ligand added",
+      title: 'Success',
+      description: 'SMILES ligand added',
     });
   };
 
+  const handleEditLigand = (index: number, updatedLigand: UploadedLigand) => {
+    setUploadedLigands(prev => prev.map((ligand, i) => (i === index ? updatedLigand : ligand)));
+    setEditingLigandIndex(null);
+  };
+
+  const handleRemoveLigand = (index: number) => {
+    setUploadedLigands(prev => prev.filter((_, i) => i !== index));
+  };
+
   const handleCreateAllLigands = async () => {
+    if (uploadedLigands.length === 0) {
+      toast({
+        variant: 'destructive',
+        title: 'No Ligands',
+        description: 'Please upload or add ligands to create',
+      });
+      return;
+    }
+
     for (const ligand of uploadedLigands) {
       try {
         await createLigand.mutateAsync({
@@ -118,29 +239,35 @@ const LigandWorkflow = () => {
           pubchem_id: ligand.pubchem_id,
           smiles_string: ligand.smiles_string,
           preparation_status: 'pending',
-          preparation_settings: {}
+          preparation_settings: {},
         });
       } catch (error) {
         console.error('Error creating ligand:', error);
+        toast({
+          variant: 'destructive',
+          title: 'Error',
+          description: `Failed to create ligand: ${ligand.name}`,
+        });
       }
     }
     setUploadedLigands([]);
+    setShowFilters(false);
     setActiveTab('prepare');
   };
 
   const handleStartPreparation = () => {
     if (selectedLigands.length === 0) {
       toast({
-        variant: "destructive",
-        title: "Error",
-        description: "Please select ligands to prepare",
+        variant: 'destructive',
+        title: 'Error',
+        description: 'Please select ligands to prepare',
       });
       return;
     }
 
     processLigands.mutate({
       ligand_ids: selectedLigands,
-      filters: {} // Will be populated from MolecularFilters component
+      filters,
     });
   };
 
@@ -164,7 +291,6 @@ const LigandWorkflow = () => {
                 <p className="text-sm text-gray-500">{uploadedLigands.length} ready to create</p>
               </div>
             </div>
-            
             <div className="flex items-center space-x-4">
               <div className={`flex items-center justify-center w-10 h-10 rounded-full ${
                 showFilters ? 'bg-blue-600 text-white' : 'bg-gray-200'
@@ -176,7 +302,6 @@ const LigandWorkflow = () => {
                 <p className="text-sm text-gray-500">Optional molecular filters</p>
               </div>
             </div>
-            
             <div className="flex items-center space-x-4">
               <div className={`flex items-center justify-center w-10 h-10 rounded-full ${
                 pendingLigands.length > 0 ? 'bg-blue-600 text-white' : 'bg-gray-200'
@@ -193,7 +318,6 @@ const LigandWorkflow = () => {
       </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Main Content */}
         <div className="lg:col-span-2">
           <Card className="border-0 bg-white/60 backdrop-blur-sm">
             <CardHeader>
@@ -214,18 +338,19 @@ const LigandWorkflow = () => {
                 </TabsList>
 
                 <TabsContent value="upload" className="space-y-6">
-                  {/* File Upload */}
                   <div>
                     <h3 className="text-lg font-semibold mb-3">Bulk Upload from File</h3>
+                    <Button variant="outline" className="mb-3">
+                      <a href="/sample-ligands.csv" download>Download Sample CSV</a>
+                    </Button>
                     <FileUploader 
-                      acceptedTypes=".csv,.xlsx"
+                      acceptedTypes=".csv"
                       title="Upload Ligand Data"
-                      description="CSV with columns: Name, PubChem_CID, SMILES"
+                      description="CSV with columns: Name, PubChem_CID (optional), SMILES (optional)"
                       onFileUpload={handleFileUpload}
                     />
                   </div>
 
-                  {/* PubChem Fetch */}
                   <div className="space-y-3">
                     <h3 className="text-lg font-semibold">Fetch from PubChem</h3>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -262,7 +387,6 @@ const LigandWorkflow = () => {
                     </div>
                   </div>
 
-                  {/* SMILES Input */}
                   <div className="space-y-3">
                     <h3 className="text-lg font-semibold">Add SMILES</h3>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -295,7 +419,6 @@ const LigandWorkflow = () => {
                     </div>
                   </div>
 
-                  {/* Uploaded Ligands Preview */}
                   {uploadedLigands.length > 0 && (
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
@@ -309,20 +432,83 @@ const LigandWorkflow = () => {
                           Create All Ligands
                         </Button>
                       </div>
-                      <div className="max-h-48 overflow-y-auto">
-                        {uploadedLigands.map((ligand, index) => (
-                          <div key={index} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg mb-2">
-                            <div>
-                              <p className="font-medium">{ligand.name}</p>
-                              <p className="text-sm text-gray-500">
-                                {ligand.pubchem_id && `CID: ${ligand.pubchem_id}`}
-                                {ligand.smiles_string && `SMILES: ${ligand.smiles_string.substring(0, 30)}...`}
-                              </p>
-                            </div>
-                            <Badge variant="secondary">{ligand.source}</Badge>
-                          </div>
-                        ))}
-                      </div>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Name</TableHead>
+                            <TableHead>PubChem CID</TableHead>
+                            <TableHead>SMILES</TableHead>
+                            <TableHead>Source</TableHead>
+                            <TableHead>Actions</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {uploadedLigands.map((ligand, index) => (
+                            <TableRow key={index}>
+                              <TableCell>
+                                {editingLigandIndex === index ? (
+                                  <Input
+                                    value={ligand.name}
+                                    onChange={(e) => handleEditLigand(index, { ...ligand, name: e.target.value })}
+                                  />
+                                ) : (
+                                  ligand.name
+                                )}
+                              </TableCell>
+                              <TableCell>
+                                {editingLigandIndex === index ? (
+                                  <Input
+                                    value={ligand.pubchem_id || ''}
+                                    onChange={(e) => handleEditLigand(index, { ...ligand, pubchem_id: e.target.value || undefined })}
+                                  />
+                                ) : (
+                                  ligand.pubchem_id || '-'
+                                )}
+                              </TableCell>
+                              <TableCell>
+                                {editingLigandIndex === index ? (
+                                  <Input
+                                    value={ligand.smiles_string || ''}
+                                    onChange={(e) => handleEditLigand(index, { ...ligand, smiles_string: e.target.value || undefined })}
+                                  />
+                                ) : (
+                                  ligand.smiles_string || '-'
+                                )}
+                              </TableCell>
+                              <TableCell>
+                                <Badge variant="secondary">{ligand.source}</Badge>
+                              </TableCell>
+                              <TableCell>
+                                {editingLigandIndex === index ? (
+                                  <Button
+                                    size="sm"
+                                    onClick={() => setEditingLigandIndex(null)}
+                                  >
+                                    Save
+                                  </Button>
+                                ) : (
+                                  <div className="flex space-x-1">
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => setEditingLigandIndex(index)}
+                                    >
+                                      <Edit className="h-4 w-4" />
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => handleRemoveLigand(index)}
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </Button>
+                                  </div>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
                     </div>
                   )}
                 </TabsContent>
@@ -332,7 +518,7 @@ const LigandWorkflow = () => {
                     <div className="space-y-4">
                       <div className="flex items-center justify-between">
                         <h3 className="text-lg font-semibold">Select Ligands to Prepare</h3>
-                        <Button 
+                        <Button
                           onClick={handleStartPreparation}
                           disabled={selectedLigands.length === 0 || processLigands.isPending}
                         >
@@ -344,7 +530,21 @@ const LigandWorkflow = () => {
                           Start Preparation ({selectedLigands.length})
                         </Button>
                       </div>
-                      
+                      {Object.values(filters).some(val => val) && (
+                        <div className="bg-slate-50 p-3 rounded-lg">
+                          <p className="text-sm font-medium">Applied Filters:</p>
+                          <ul className="text-sm text-gray-500">
+                            {filters.mw_min && <li>MW Min: {filters.mw_min}</li>}
+                            {filters.mw_max && <li>MW Max: {filters.mw_max}</li>}
+                            {filters.logp_min && <li>LogP Min: {filters.logp_min}</li>}
+                            {filters.logp_max && <li>LogP Max: {filters.logp_max}</li>}
+                            {filters.hbd_max && <li>HBD Max: {filters.hbd_max}</li>}
+                            {filters.hba_max && <li>HBA Max: {filters.hba_max}</li>}
+                            {filters.rotatable_bonds_max && <li>Rotatable Bonds Max: {filters.rotatable_bonds_max}</li>}
+                            {filters.lipinski_compliant && <li>Lipinski Compliant: Yes</li>}
+                          </ul>
+                        </div>
+                      )}
                       <div className="space-y-2 max-h-64 overflow-y-auto">
                         {pendingLigands.map((ligand) => (
                           <div key={ligand.id} className="flex items-center space-x-3 p-3 bg-gray-50 rounded-lg">
@@ -393,69 +593,13 @@ const LigandWorkflow = () => {
           </Card>
         </div>
 
-        {/* Sidebar */}
         <div className="space-y-6">
           {showFilters && (
-            <MolecularFilters />
+            <MolecularFilters
+              onFiltersChange={(newFilters) => setFilters(newFilters)}
+              showApplyButton={activeTab === 'prepare'}
+            />
           )}
-          
-          <Card className="border-0 bg-white/60 backdrop-blur-sm">
-            <CardHeader>
-              <CardTitle className="text-lg">Preparation Settings</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <Label>Output Format</Label>
-                <div className="flex flex-wrap gap-2">
-                  <Badge variant="secondary" className="cursor-pointer">SDF</Badge>
-                  <Badge variant="outline" className="cursor-pointer">MOL2</Badge>
-                  <Badge variant="outline" className="cursor-pointer">PDBQT</Badge>
-                </div>
-              </div>
-              
-              <div className="space-y-3">
-                <div className="flex items-center space-x-2">
-                  <input type="checkbox" id="conformers" defaultChecked />
-                  <label htmlFor="conformers" className="text-sm">Generate 3D conformers</label>
-                </div>
-                
-                <div className="flex items-center space-x-2">
-                  <input type="checkbox" id="hydrogens" defaultChecked />
-                  <label htmlFor="hydrogens" className="text-sm">Add hydrogens</label>
-                </div>
-                
-                <div className="flex items-center space-x-2">
-                  <input type="checkbox" id="charges" defaultChecked />
-                  <label htmlFor="charges" className="text-sm">Assign partial charges</label>
-                </div>
-                
-                <div className="flex items-center space-x-2">
-                  <input type="checkbox" id="optimize" />
-                  <label htmlFor="optimize" className="text-sm">Energy minimization</label>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="border-0 bg-white/60 backdrop-blur-sm">
-            <CardHeader>
-              <CardTitle className="text-lg">Status Overview</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="flex justify-between">
-                <span className="text-sm text-gray-600">Uploaded:</span>
-                <Badge variant="secondary">{uploadedLigands.length}</Badge>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-sm text-gray-600">Pending:</span>
-                <Badge variant="outline">{pendingLigands.length}</Badge>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-sm text-gray-600">Ready:</span>
-                <Badge variant="secondary" className="bg-green-100 text-green-700">{readyLigands.length}</Badge>
-              </div>
-            </CardContent>
-          </Card>
         </div>
       </div>
     </div>

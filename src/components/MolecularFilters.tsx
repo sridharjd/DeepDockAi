@@ -1,6 +1,5 @@
-
 import React, { useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -12,9 +11,9 @@ interface MolecularFiltersProps {
   showApplyButton?: boolean;
 }
 
-const MolecularFilters: React.FC<MolecularFiltersProps> = ({ 
-  onFiltersChange, 
-  showApplyButton = true 
+const MolecularFilters: React.FC<MolecularFiltersProps> = ({
+  onFiltersChange,
+  showApplyButton = true,
 }) => {
   const [filters, setFilters] = useState({
     mw_min: '',
@@ -24,19 +23,56 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
     hbd_max: '',
     hba_max: '',
     rotatable_bonds_max: '',
-    lipinski_compliant: false
+    lipinski_compliant: false,
   });
-
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [activePreset, setActivePreset] = useState<string | null>(null);
+
+  const validateFilters = (newFilters: typeof filters) => {
+    const newErrors: Record<string, string> = {};
+    const numericFields = ['mw_min', 'mw_max', 'logp_min', 'logp_max', 'hbd_max', 'hba_max', 'rotatable_bonds_max'];
+
+    numericFields.forEach(field => {
+      if (newFilters[field] && isNaN(Number(newFilters[field]))) {
+        newErrors[field] = 'Must be a valid number';
+      }
+      if (newFilters[field] && Number(newFilters[field]) < 0) {
+        newErrors[field] = 'Must be non-negative';
+      }
+    });
+
+    if (newFilters.mw_min && newFilters.mw_max && Number(newFilters.mw_min) > Number(newFilters.mw_max)) {
+      newErrors.mw_min = 'Min must be less than Max';
+      newErrors.mw_max = 'Max must be greater than Min';
+    }
+    if (newFilters.logp_min && newFilters.logp_max && Number(newFilters.logp_min) > Number(newFilters.logp_max)) {
+      newErrors.logp_min = 'Min must be less than Max';
+      newErrors.logp_max = 'Max must be greater than Min';
+    }
+
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
 
   const handleFilterChange = (key: string, value: string | boolean) => {
     const newFilters = { ...filters, [key]: value };
-    setFilters(newFilters);
-    onFiltersChange?.(newFilters);
+    if (validateFilters(newFilters)) {
+      setFilters(newFilters);
+      onFiltersChange?.(newFilters);
+    } else {
+      setFilters(newFilters); // Update UI but don't propagate invalid filters
+    }
+  };
+
+  const applyPreset = (presetFilters: typeof filters, presetName: string) => {
+    setFilters(presetFilters);
+    setActivePreset(presetName);
+    setErrors({});
+    onFiltersChange?.(presetFilters);
   };
 
   const applyLipinskiRules = () => {
-    const lipinskiFilters = {
+    applyPreset({
       mw_min: '150',
       mw_max: '500',
       logp_min: '-0.4',
@@ -44,15 +80,12 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
       hbd_max: '5',
       hba_max: '10',
       rotatable_bonds_max: '',
-      lipinski_compliant: true
-    };
-    setFilters(lipinskiFilters);
-    setActivePreset('lipinski');
-    onFiltersChange?.(lipinskiFilters);
+      lipinski_compliant: true,
+    }, 'lipinski');
   };
 
   const applyDrugLikeFilters = () => {
-    const drugLikeFilters = {
+    applyPreset({
       mw_min: '200',
       mw_max: '800',
       logp_min: '-2',
@@ -60,15 +93,12 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
       hbd_max: '6',
       hba_max: '12',
       rotatable_bonds_max: '10',
-      lipinski_compliant: false
-    };
-    setFilters(drugLikeFilters);
-    setActivePreset('druglike');
-    onFiltersChange?.(drugLikeFilters);
+      lipinski_compliant: false,
+    }, 'druglike');
   };
 
   const applyLeadLikeFilters = () => {
-    const leadLikeFilters = {
+    applyPreset({
       mw_min: '100',
       mw_max: '350',
       logp_min: '-1',
@@ -76,11 +106,8 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
       hbd_max: '3',
       hba_max: '7',
       rotatable_bonds_max: '7',
-      lipinski_compliant: false
-    };
-    setFilters(leadLikeFilters);
-    setActivePreset('leadlike');
-    onFiltersChange?.(leadLikeFilters);
+      lipinski_compliant: false,
+    }, 'leadlike');
   };
 
   const resetFilters = () => {
@@ -92,10 +119,11 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
       hbd_max: '',
       hba_max: '',
       rotatable_bonds_max: '',
-      lipinski_compliant: false
+      lipinski_compliant: false,
     };
     setFilters(emptyFilters);
     setActivePreset(null);
+    setErrors({});
     onFiltersChange?.(emptyFilters);
   };
 
@@ -111,11 +139,10 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {/* Quick Filter Presets */}
         <div className="space-y-2">
           <Label className="text-sm font-medium">Quick Filters</Label>
           <div className="flex flex-wrap gap-2">
-            <Badge 
+            <Badge
               variant={activePreset === 'lipinski' ? 'default' : 'outline'}
               className="cursor-pointer hover:bg-blue-100 text-xs"
               onClick={applyLipinskiRules}
@@ -123,14 +150,14 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
               <CheckCircle className="h-3 w-3 mr-1" />
               Lipinski's Ro5
             </Badge>
-            <Badge 
+            <Badge
               variant={activePreset === 'druglike' ? 'default' : 'outline'}
               className="cursor-pointer hover:bg-blue-100 text-xs"
               onClick={applyDrugLikeFilters}
             >
               Drug-like
             </Badge>
-            <Badge 
+            <Badge
               variant={activePreset === 'leadlike' ? 'default' : 'outline'}
               className="cursor-pointer hover:bg-blue-100 text-xs"
               onClick={applyLeadLikeFilters}
@@ -140,88 +167,107 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
           </div>
         </div>
 
-        {/* Custom Filters */}
         <div className="space-y-3">
           <div>
             <Label htmlFor="mw-range" className="text-sm font-medium">
               Molecular Weight (Da)
             </Label>
             <div className="flex space-x-2 mt-1">
-              <Input 
-                value={filters.mw_min}
-                onChange={(e) => handleFilterChange('mw_min', e.target.value)}
-                placeholder="Min (150)" 
-                className="bg-white/80 text-sm" 
-              />
-              <Input 
-                value={filters.mw_max}
-                onChange={(e) => handleFilterChange('mw_max', e.target.value)}
-                placeholder="Max (500)" 
-                className="bg-white/80 text-sm" 
-              />
+              <div className="flex-1">
+                <Input
+                  value={filters.mw_min}
+                  onChange={(e) => handleFilterChange('mw_min', e.target.value)}
+                  placeholder="Min (150)"
+                  className={`bg-white/80 text-sm ${errors.mw_min ? 'border-red-500' : ''}`}
+                />
+                {errors.mw_min && <p className="text-red-500 text-xs mt-1">{errors.mw_min}</p>}
+              </div>
+              <div className="flex-1">
+                <Input
+                  value={filters.mw_max}
+                  onChange={(e) => handleFilterChange('mw_max', e.target.value)}
+                  placeholder="Max (500)"
+                  className={`bg-white/80 text-sm ${errors.mw_max ? 'border-red-500' : ''}`}
+                />
+                {errors.mw_max && <p className="text-red-500 text-xs mt-1">{errors.mw_max}</p>}
+              </div>
             </div>
           </div>
-          
+
           <div>
             <Label htmlFor="logp-range" className="text-sm font-medium">
               LogP (Lipophilicity)
             </Label>
             <div className="flex space-x-2 mt-1">
-              <Input 
-                value={filters.logp_min}
-                onChange={(e) => handleFilterChange('logp_min', e.target.value)}
-                placeholder="Min (-0.4)" 
-                className="bg-white/80 text-sm" 
-              />
-              <Input 
-                value={filters.logp_max}
-                onChange={(e) => handleFilterChange('logp_max', e.target.value)}
-                placeholder="Max (5.6)" 
-                className="bg-white/80 text-sm" 
-              />
+              <div className="flex-1">
+                <Input
+                  value={filters.logp_min}
+                  onChange={(e) => handleFilterChange('logp_min', e.target.value)}
+                  placeholder="Min (-0.4)"
+                  className={`bg-white/80 text-sm ${errors.logp_min ? 'border-red-500' : ''}`}
+                />
+                {errors.logp_min && <p className="text-red-500 text-xs mt-1">{errors.logp_min}</p>}
+              </div>
+              <div className="flex-1">
+                <Input
+                  value={filters.logp_max}
+                  onChange={(e) => handleFilterChange('logp_max', e.target.value)}
+                  placeholder="Max (5.6)"
+                  className={`bg-white/80 text-sm ${errors.logp_max ? 'border-red-500' : ''}`}
+                />
+                {errors.logp_max && <p className="text-red-500 text-xs mt-1">{errors.logp_max}</p>}
+              </div>
             </div>
           </div>
-          
+
           <div>
             <Label htmlFor="hbd" className="text-sm font-medium">
               H-Bond Donors
             </Label>
-            <Input 
+            <Input
               value={filters.hbd_max}
               onChange={(e) => handleFilterChange('hbd_max', e.target.value)}
-              placeholder="Max (5)" 
-              className="bg-white/80 text-sm mt-1" 
+              placeholder="Max (5)"
+              className={`bg-white/80 text-sm ${errors.hbd_max ? 'border-red-500' : ''}`}
             />
+            {errors.hbd_max && <p className="text-red-500 text-xs mt-1">{errors.hbd_max}</p>}
           </div>
-          
+
           <div>
             <Label htmlFor="hba" className="text-sm font-medium">
               H-Bond Acceptors
             </Label>
-            <Input 
+            <Input
               value={filters.hba_max}
               onChange={(e) => handleFilterChange('hba_max', e.target.value)}
-              placeholder="Max (10)" 
-              className="bg-white/80 text-sm mt-1" 
+              placeholder="Max (10)"
+              className={`bg-white/80 text-sm ${errors.hba_max ? 'border-red-500' : ''}`}
             />
+            {errors.hba_max && <p className="text-red-500 text-xs mt-1">{errors.hba_max}</p>}
           </div>
 
           <div>
             <Label htmlFor="rotatable" className="text-sm font-medium">
               Rotatable Bonds
             </Label>
-            <Input 
+            <Input
               value={filters.rotatable_bonds_max}
               onChange={(e) => handleFilterChange('rotatable_bonds_max', e.target.value)}
-              placeholder="Max (10)" 
-              className="bg-white/80 text-sm mt-1" 
+              placeholder="Max (10)"
+              className={`bg-white/80 text-sm ${errors.rotatable_bonds_max ? 'border-red-500' : ''}`}
             />
+            {errors.rotatable_bonds_max && <p className="text-red-500 text-xs mt-1">{errors.rotatable_bonds_max}</p>}
           </div>
         </div>
-        
+
         {showApplyButton && (
           <div className="flex space-x-2 pt-4 border-t">
-            <Button size="sm" className="flex-1 bg-blue-600 hover:bg-blue-700 text-xs">
+            <Button
+              size="sm"
+              className="flex-1 bg-blue-600 hover:bg-blue-700 text-xs"
+              disabled={Object.keys(errors).length > 0}
+              onClick={() => onFiltersChange?.(filters)}
+            >
               <Filter className="h-3 w-3 mr-1" />
               Apply Filters
             </Button>
@@ -230,7 +276,7 @@ const MolecularFilters: React.FC<MolecularFiltersProps> = ({
             </Button>
           </div>
         )}
-        
+
         <div className="text-xs text-slate-500 bg-slate-50 p-3 rounded-lg">
           <strong>Lipinski's Rule of Five:</strong>
           <br />

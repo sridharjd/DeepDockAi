@@ -9,7 +9,7 @@ import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Upload, Database, Settings, CheckCircle, AlertCircle, Play, Download } from 'lucide-react';
-import { useProteins, useCreateProtein, useUpdateProtein } from '@/hooks/useProteins';
+import { useProteins, useCreateProtein } from '@/hooks/useProteins';
 import { useToast } from '@/hooks/use-toast';
 import FileUploader from '@/components/FileUploader';
 
@@ -34,7 +34,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
 
   const { data: proteins, isLoading: isLoadingProteins } = useProteins();
   const createProtein = useCreateProtein();
-  const updateProtein = useUpdateProtein();
+  // const updateProtein = useUpdateProtein();
   const { toast } = useToast();
 
   const handlePdbFileUpload = (file: File) => {
