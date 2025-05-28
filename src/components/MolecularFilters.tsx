@@ -1,13 +1,104 @@
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Filter, RotateCcw } from 'lucide-react';
+import { Filter, RotateCcw, CheckCircle } from 'lucide-react';
 
-const MolecularFilters = () => {
+interface MolecularFiltersProps {
+  onFiltersChange?: (filters: any) => void;
+  showApplyButton?: boolean;
+}
+
+const MolecularFilters: React.FC<MolecularFiltersProps> = ({ 
+  onFiltersChange, 
+  showApplyButton = true 
+}) => {
+  const [filters, setFilters] = useState({
+    mw_min: '',
+    mw_max: '',
+    logp_min: '',
+    logp_max: '',
+    hbd_max: '',
+    hba_max: '',
+    rotatable_bonds_max: '',
+    lipinski_compliant: false
+  });
+
+  const [activePreset, setActivePreset] = useState<string | null>(null);
+
+  const handleFilterChange = (key: string, value: string | boolean) => {
+    const newFilters = { ...filters, [key]: value };
+    setFilters(newFilters);
+    onFiltersChange?.(newFilters);
+  };
+
+  const applyLipinskiRules = () => {
+    const lipinskiFilters = {
+      mw_min: '150',
+      mw_max: '500',
+      logp_min: '-0.4',
+      logp_max: '5.6',
+      hbd_max: '5',
+      hba_max: '10',
+      rotatable_bonds_max: '',
+      lipinski_compliant: true
+    };
+    setFilters(lipinskiFilters);
+    setActivePreset('lipinski');
+    onFiltersChange?.(lipinskiFilters);
+  };
+
+  const applyDrugLikeFilters = () => {
+    const drugLikeFilters = {
+      mw_min: '200',
+      mw_max: '800',
+      logp_min: '-2',
+      logp_max: '6',
+      hbd_max: '6',
+      hba_max: '12',
+      rotatable_bonds_max: '10',
+      lipinski_compliant: false
+    };
+    setFilters(drugLikeFilters);
+    setActivePreset('druglike');
+    onFiltersChange?.(drugLikeFilters);
+  };
+
+  const applyLeadLikeFilters = () => {
+    const leadLikeFilters = {
+      mw_min: '100',
+      mw_max: '350',
+      logp_min: '-1',
+      logp_max: '3.5',
+      hbd_max: '3',
+      hba_max: '7',
+      rotatable_bonds_max: '7',
+      lipinski_compliant: false
+    };
+    setFilters(leadLikeFilters);
+    setActivePreset('leadlike');
+    onFiltersChange?.(leadLikeFilters);
+  };
+
+  const resetFilters = () => {
+    const emptyFilters = {
+      mw_min: '',
+      mw_max: '',
+      logp_min: '',
+      logp_max: '',
+      hbd_max: '',
+      hba_max: '',
+      rotatable_bonds_max: '',
+      lipinski_compliant: false
+    };
+    setFilters(emptyFilters);
+    setActivePreset(null);
+    onFiltersChange?.(emptyFilters);
+  };
+
   return (
     <Card className="border-0 bg-white/60 backdrop-blur-sm">
       <CardHeader>
@@ -16,10 +107,40 @@ const MolecularFilters = () => {
           Molecular Filters
         </CardTitle>
         <CardDescription>
-          Apply Lipinski's Rule of Five and custom property filters
+          Apply property-based filters to optimize compound selection
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {/* Quick Filter Presets */}
+        <div className="space-y-2">
+          <Label className="text-sm font-medium">Quick Filters</Label>
+          <div className="flex flex-wrap gap-2">
+            <Badge 
+              variant={activePreset === 'lipinski' ? 'default' : 'outline'}
+              className="cursor-pointer hover:bg-blue-100 text-xs"
+              onClick={applyLipinskiRules}
+            >
+              <CheckCircle className="h-3 w-3 mr-1" />
+              Lipinski's Ro5
+            </Badge>
+            <Badge 
+              variant={activePreset === 'druglike' ? 'default' : 'outline'}
+              className="cursor-pointer hover:bg-blue-100 text-xs"
+              onClick={applyDrugLikeFilters}
+            >
+              Drug-like
+            </Badge>
+            <Badge 
+              variant={activePreset === 'leadlike' ? 'default' : 'outline'}
+              className="cursor-pointer hover:bg-blue-100 text-xs"
+              onClick={applyLeadLikeFilters}
+            >
+              Lead-like
+            </Badge>
+          </div>
+        </div>
+
+        {/* Custom Filters */}
         <div className="space-y-3">
           <div>
             <Label htmlFor="mw-range" className="text-sm font-medium">
@@ -27,12 +148,14 @@ const MolecularFilters = () => {
             </Label>
             <div className="flex space-x-2 mt-1">
               <Input 
-                id="mw-min" 
+                value={filters.mw_min}
+                onChange={(e) => handleFilterChange('mw_min', e.target.value)}
                 placeholder="Min (150)" 
                 className="bg-white/80 text-sm" 
               />
               <Input 
-                id="mw-max" 
+                value={filters.mw_max}
+                onChange={(e) => handleFilterChange('mw_max', e.target.value)}
                 placeholder="Max (500)" 
                 className="bg-white/80 text-sm" 
               />
@@ -41,16 +164,18 @@ const MolecularFilters = () => {
           
           <div>
             <Label htmlFor="logp-range" className="text-sm font-medium">
-              LogP
+              LogP (Lipophilicity)
             </Label>
             <div className="flex space-x-2 mt-1">
               <Input 
-                id="logp-min" 
+                value={filters.logp_min}
+                onChange={(e) => handleFilterChange('logp_min', e.target.value)}
                 placeholder="Min (-0.4)" 
                 className="bg-white/80 text-sm" 
               />
               <Input 
-                id="logp-max" 
+                value={filters.logp_max}
+                onChange={(e) => handleFilterChange('logp_max', e.target.value)}
                 placeholder="Max (5.6)" 
                 className="bg-white/80 text-sm" 
               />
@@ -62,7 +187,8 @@ const MolecularFilters = () => {
               H-Bond Donors
             </Label>
             <Input 
-              id="hbd" 
+              value={filters.hbd_max}
+              onChange={(e) => handleFilterChange('hbd_max', e.target.value)}
               placeholder="Max (5)" 
               className="bg-white/80 text-sm mt-1" 
             />
@@ -73,45 +199,37 @@ const MolecularFilters = () => {
               H-Bond Acceptors
             </Label>
             <Input 
-              id="hba" 
+              value={filters.hba_max}
+              onChange={(e) => handleFilterChange('hba_max', e.target.value)}
+              placeholder="Max (10)" 
+              className="bg-white/80 text-sm mt-1" 
+            />
+          </div>
+
+          <div>
+            <Label htmlFor="rotatable" className="text-sm font-medium">
+              Rotatable Bonds
+            </Label>
+            <Input 
+              value={filters.rotatable_bonds_max}
+              onChange={(e) => handleFilterChange('rotatable_bonds_max', e.target.value)}
               placeholder="Max (10)" 
               className="bg-white/80 text-sm mt-1" 
             />
           </div>
         </div>
         
-        <div className="border-t pt-4">
-          <Label className="text-sm font-medium mb-2 block">Quick Filters</Label>
-          <div className="flex flex-wrap gap-2">
-            <Badge 
-              variant="secondary" 
-              className="cursor-pointer hover:bg-blue-100 text-xs"
-            >
-              Lipinski's Ro5
-            </Badge>
-            <Badge 
-              variant="outline" 
-              className="cursor-pointer hover:bg-blue-50 text-xs"
-            >
-              Drug-like
-            </Badge>
-            <Badge 
-              variant="outline" 
-              className="cursor-pointer hover:bg-blue-50 text-xs"
-            >
-              Lead-like
-            </Badge>
+        {showApplyButton && (
+          <div className="flex space-x-2 pt-4 border-t">
+            <Button size="sm" className="flex-1 bg-blue-600 hover:bg-blue-700 text-xs">
+              <Filter className="h-3 w-3 mr-1" />
+              Apply Filters
+            </Button>
+            <Button size="sm" variant="outline" className="text-xs" onClick={resetFilters}>
+              <RotateCcw className="h-3 w-3" />
+            </Button>
           </div>
-        </div>
-        
-        <div className="flex space-x-2 pt-4 border-t">
-          <Button size="sm" className="flex-1 bg-blue-600 hover:bg-blue-700 text-xs">
-            Apply Filters
-          </Button>
-          <Button size="sm" variant="outline" className="text-xs">
-            <RotateCcw className="h-3 w-3" />
-          </Button>
-        </div>
+        )}
         
         <div className="text-xs text-slate-500 bg-slate-50 p-3 rounded-lg">
           <strong>Lipinski's Rule of Five:</strong>

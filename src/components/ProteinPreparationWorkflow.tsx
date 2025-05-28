@@ -1,641 +1,420 @@
 import React, { useState, useEffect } from 'react';
-import { io } from 'socket.io-client';
+import { io as socketIO } from 'socket.io-client';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Checkbox } from '@/components/ui/checkbox';
+import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Upload, Search, Filter, Eye, Download, Loader2, Dna, Atom, Trash2 } from 'lucide-react';
-import { useProteins, useCreateProtein } from '@/hooks/useProteins';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Upload, Database, Settings, CheckCircle, AlertCircle, Play, Download } from 'lucide-react';
+import { useProteins, useCreateProtein, useUpdateProtein } from '@/hooks/useProteins';
 import { useToast } from '@/hooks/use-toast';
-import ProteinVisualization from './ProteinVisualization';
-import ProteinFilters from './ProteinFilters';
-import { useAuth } from '@/contexts/AuthContext';
-import { apiClient } from '@/lib/api';
+import FileUploader from '@/components/FileUploader';
 
-// Define response types for API calls
-interface ProteinResponse {
-  results: Array<{ id: string; pdb_id: string; message: string }>;
-  errors: Array<{ name: string; error: string }>;
+interface ProteinPreparationWorkflowProps {
+  organizationId: string;
 }
 
-interface PrepareResponse {
-  results: Array<{ protein_id: string; message: string }>;
-  errors: Array<{ protein_id: string; error: string }>;
-}
+const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({ organizationId }) => {
+  const [activeTab, setActiveTab] = useState('upload');
+  const [pdbData, setPdbData] = useState<string | null>(null);
+  const [proteinName, setProteinName] = useState('');
+  const [proteinDescription, setProteinDescription] = useState('');
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [processing, setProcessing] = useState(false);
+  const [ligandType, setLigandType] = useState('small_molecule');
+  const [ligandFile, setLigandFile] = useState<File | null>(null);
+  const [ligandNameInput, setLigandNameInput] = useState('');
+  const [ligands, setLigands] = useState<any[]>([]);
+  const [selectedLigands, setSelectedLigands] = useState<string[]>([]);
+  const [socket, setSocket] = useState<any>(null);
+  const [jobStatus, setJobStatus] = useState<string | null>(null);
 
-const socket = io('http://localhost:5000', { withCredentials: true });
-
-interface Protein {
-  id: string;
-  name: string;
-  pdb_id?: string;
-  preparation_status: string;
-  preparation_status_details?: {
-    remove_water?: 'completed' | 'skipped';
-    add_hydrogens?: 'completed' | 'skipped';
-    assign_charges?: 'completed' | 'skipped';
-    remove_heteroatoms?: 'completed' | 'skipped';
-    optimize_side_chains?: 'completed' | 'skipped';
-  };
-  resolution?: number;
-  method?: string;
-  chains?: string;
-  residues?: number;
-  selected_chains?: string[];
-}
-
-const ProteinPreparationWorkflow = () => {
-  const [pdbIds, setPdbIds] = useState('');
-  const [fetching, setFetching] = useState(false);
-  const [selectedProteins, setSelectedProteins] = useState<string[]>([]);
-  const [fileContentForView, setFileContentForView] = useState<string | null>(null);
-  const [chainSelections, setChainSelections] = useState<{ [key: string]: string[] }>({});
-  const [preparationSettings, setPreparationSettings] = useState({
-    remove_water: true,
-    add_hydrogens: false,
-    assign_charges: true,
-    remove_heteroatoms: false,
-    optimize_side_chains: true,
-    ph: 7.4,
-    output_format: 'pdbqt',
-  });
-
-  const { data: proteins, isLoading, refetch } = useProteins();
+  const { data: proteins, isLoading: isLoadingProteins } = useProteins();
   const createProtein = useCreateProtein();
+  const updateProtein = useUpdateProtein();
   const { toast } = useToast();
-  const { user } = useAuth();
+
+  const handlePdbFileUpload = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const content = e.target?.result as string;
+      setPdbData(content);
+    };
+    reader.readAsText(file);
+  };
 
   useEffect(() => {
-    if (!user) return;
-
-    socket.on('connect', () => {
-      console.log('Connected to Socket.IO server');
-      socket.emit('join', user.id);
+    const newSocket = socketIO(import.meta.env.VITE_API_URL || 'http://localhost:5000', {
+      transports: ['websocket'],
+      withCredentials: true,
     });
 
-    socket.on('connect_error', (err) => {
-      console.error('Socket.IO connection error:', err.message);
-      toast({
-        title: 'Connection Error',
-        description: 'Failed to connect to server',
-        variant: 'destructive',
-      });
+    newSocket.on('connect', () => {
+      console.log('Connected to WebSocket');
     });
 
-    socket.on('preparation-update', ({ proteinId, status, outputFile, error }) => {
-      toast({
-        title: status === 'completed' ? 'Preparation Complete' : status === 'processing' ? 'Preparation Started' : 'Preparation Failed',
-        description: status === 'completed' ? `Protein ${proteinId} is ready` : status === 'processing' ? `Processing protein ${proteinId}` : error || 'Unknown error',
-        variant: status === 'completed' ? 'default' : status === 'processing' ? 'default' : 'destructive',
-      });
-      if (status === 'completed' || status === 'failed') {
-        refetch();
-      }
+    newSocket.on('disconnect', () => {
+      console.log('Disconnected from WebSocket');
     });
+
+    newSocket.on('job_status', (data: any) => {
+      console.log('Job Status:', data);
+      setJobStatus(data.status);
+    });
+
+    setSocket(newSocket);
 
     return () => {
-      socket.off('connect');
-      socket.off('connect_error');
-      socket.off('preparation-update');
-      socket.emit('leave', user.id);
+      newSocket.disconnect();
     };
-  }, [user, refetch, toast]);
+  }, []);
 
-  const handleFetchFromPDB = async () => {
-    if (!pdbIds.trim()) return;
-
-    setFetching(true);
-    const pdbIdArray = pdbIds.split(',').map(id => id.trim().toUpperCase()).filter(id => id);
-    const payload = {
-      proteins: pdbIdArray.map(pdbId => ({
-        name: `PDB Structure ${pdbId}`,
-        pdb_id: pdbId,
-        description: `Fetched from RCSB PDB: ${pdbId}`,
-        preparation_settings: preparationSettings,
-        selected_chains: chainSelections[pdbId] || [],
-      })),
-    };
-    console.log('Sending payload to backend:', payload);
-    try {
-      const response = await createProtein.mutateAsync(payload) as ProteinResponse;
-      setPdbIds('');
+  const handleProteinUpload = async () => {
+    if (!pdbData || !proteinName) {
       toast({
-        title: 'Success',
-        description: `Fetched ${response.results.length} proteins successfully`,
-        variant: response.errors.length > 0 ? 'default' : 'default',
-      });
-      if (response.errors.length > 0) {
-        response.errors.forEach((err) => {
-          toast({
-            title: 'Error',
-            description: `Failed to fetch PDB ${err.name}: ${err.error}`,
-            variant: 'destructive',
-          });
-        });
-      }
-    } catch (error) {
-      console.error('Error fetching from PDB:', error);
-      toast({
-        title: 'Error',
-        description: 'Failed to fetch proteins from PDB',
         variant: 'destructive',
-      });
-    } finally {
-      setFetching(false);
-    }
-  };
-
-  const handlePrepareProteins = async () => {
-    if (selectedProteins.length === 0) {
-      toast({
         title: 'Error',
-        description: 'No proteins selected for preparation',
-        variant: 'destructive',
+        description: 'Please upload PDB data and provide a protein name.',
       });
       return;
     }
 
-    try {
-      const payload = { protein_ids: selectedProteins, preparation_settings: preparationSettings };
-      console.log('Sending prepare payload to backend:', payload);
-      const response = await apiClient.request<PrepareResponse>(`/proteins/prepare`, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      response.results.forEach((result) => {
-        toast({
-          title: 'Success',
-          description: result.message,
-          variant: 'default',
-        });
-      });
-      response.errors.forEach((err) => {
-        toast({
-          title: 'Error',
-          description: `Failed to prepare protein ${err.protein_id}: ${err.error}`,
-          variant: 'destructive',
-        });
-      });
-    } catch (error: any) {
-      console.error('Error preparing proteins:', error.message);
-      toast({
-        title: 'Error',
-        description: error.message || 'Failed to initiate protein preparation',
-        variant: 'destructive',
-      });
-    }
-  };
+    setProcessing(true);
+    setUploadProgress(0);
 
-  const handleDeleteProtein = async (proteinId: string) => {
     try {
-      await apiClient.deleteProtein(proteinId);
-      setSelectedProteins(prev => prev.filter(id => id !== proteinId));
-      toast({
-        title: 'Success',
-        description: 'Protein deleted successfully',
-        variant: 'default',
-      });
-      refetch();
-    } catch (error: any) {
-      console.error('Error deleting protein:', error.message);
-      toast({
-        title: 'Error',
-        description: 'Failed to delete protein',
-        variant: 'destructive',
-      });
-    }
-  };
+      const proteinData = {
+        name: proteinName,
+        description: proteinDescription,
+        pdb_data: pdbData,
+        ligand_type: ligandType,
+        organization_id: organizationId,
+      };
 
-  const handleDownload = async (protein: Protein) => {
-    try {
-      const response = await apiClient.request<Blob>(`/proteins/${protein.id}/download`, {
-        method: 'GET',
-        responseType: 'blob',
-      });
-
-      const url = window.URL.createObjectURL(response);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `${protein.name.replace(/\s+/g, '_')}.pdbqt`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      const createdProtein = await createProtein.mutateAsync(proteinData);
 
       toast({
         title: 'Success',
-        description: `Downloaded ${protein.name}`,
-        variant: 'default',
+        description: 'Protein uploaded successfully!',
       });
+
+      setActiveTab('ligands');
     } catch (error: any) {
-      console.error('Error downloading protein:', error.message);
+      console.error('Protein upload error:', error);
       toast({
-        title: 'Error',
-        description: 'Failed to download protein',
         variant: 'destructive',
+        title: 'Error',
+        description: error.message || 'Failed to upload protein.',
       });
+    } finally {
+      setProcessing(false);
     }
   };
 
-  const handleView = async (protein: Protein) => {
-    try {
-      const response = await apiClient.request<Blob>(`/proteins/${protein.id}/download`, {
-        method: 'GET',
-        responseType: 'blob',
-      });
+  const handleLigandFileUpload = (file: File) => {
+    setLigandFile(file);
+    setLigandNameInput(file.name.split('.')[0]);
+  };
 
-      const text = await response.text();
-      setSelectedProteins([protein.id]);
-      setFileContentForView(text);
+  const handleLigandAdd = () => {
+    if (ligandNameInput && ligandFile) {
+      setLigands([...ligands, { name: ligandNameInput, file: ligandFile }]);
+      setLigandFile(null);
+      setLigandNameInput('');
       toast({
         title: 'Success',
-        description: `Loaded ${protein.name} for viewing`,
-        variant: 'default',
+        description: 'Ligand added to the list.',
       });
-    } catch (error: any) {
-      console.error('Error fetching protein for viewing:', error.message);
+    } else {
       toast({
-        title: 'Error',
-        description: 'Failed to load protein for viewing',
         variant: 'destructive',
+        title: 'Error',
+        description: 'Please provide a ligand name and upload a file.',
       });
     }
   };
 
-  const handleChainSelection = (proteinId: string, chain: string, checked: boolean) => {
-    setChainSelections(prev => ({
-      ...prev,
-      [proteinId]: checked
-        ? [...(prev[proteinId] || []), chain]
-        : (prev[proteinId] || []).filter(c => c !== chain),
-    }));
+  const handleLigandSelect = (ligandId: string) => {
+    setSelectedLigands((prevSelected) =>
+      prevSelected.includes(ligandId)
+        ? prevSelected.filter((id) => id !== ligandId)
+        : [...prevSelected, ligandId]
+    );
   };
 
-  const readyForDockingProteins = proteins?.filter(p => p.preparation_status === 'completed') || [];
-  const processingProteins = proteins?.filter(p => p.preparation_status === 'processing') || [];
+  const handleStartDocking = async () => {
+    if (selectedLigands.length === 0) {
+      toast({
+        variant: 'destructive',
+        title: 'Error',
+        description: 'Please select at least one ligand to start docking.',
+      });
+      return;
+    }
+
+    setProcessing(true);
+    try {
+      // Simulate starting the docking process
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+
+      toast({
+        title: 'Docking Started',
+        description: 'Docking process initiated successfully!',
+      });
+
+      setActiveTab('results');
+    } catch (error: any) {
+      console.error('Docking error:', error);
+      toast({
+        variant: 'destructive',
+        title: 'Error',
+        description: error.message || 'Failed to start docking.',
+      });
+    } finally {
+      setProcessing(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
-      <Tabs defaultValue="fetch" className="space-y-6">
+      {/* Workflow Steps */}
+      <Card className="border-0 bg-white/60 backdrop-blur-sm">
+        <CardContent className="p-6">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-4">
+              <div className={`flex items-center justify-center w-10 h-10 rounded-full ${activeTab === 'upload' ? 'bg-blue-600 text-white' : 'bg-gray-200'}`}>
+                <Upload className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="font-medium">Upload Protein</p>
+                <p className="text-sm text-gray-500">Upload PDB file and set protein details</p>
+              </div>
+            </div>
+
+            <div className="flex items-center space-x-4">
+              <div className={`flex items-center justify-center w-10 h-10 rounded-full ${activeTab === 'ligands' ? 'bg-blue-600 text-white' : 'bg-gray-200'}`}>
+                <Database className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="font-medium">Add Ligands</p>
+                <p className="text-sm text-gray-500">Upload ligand files for docking</p>
+              </div>
+            </div>
+
+            <div className="flex items-center space-x-4">
+              <div className={`flex items-center justify-center w-10 h-10 rounded-full ${activeTab === 'docking' ? 'bg-blue-600 text-white' : 'bg-gray-200'}`}>
+                <Play className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="font-medium">Start Docking</p>
+                <p className="text-sm text-gray-500">Select ligands and start the docking process</p>
+              </div>
+            </div>
+
+            <div className="flex items-center space-x-4">
+              <div className={`flex items-center justify-center w-10 h-10 rounded-full ${activeTab === 'results' ? 'bg-blue-600 text-white' : 'bg-gray-200'}`}>
+                <Download className="h-5 w-5" />
+              </div>
+              <div>
+                <p className="font-medium">View Results</p>
+                <p className="text-sm text-gray-500">Analyze docking results and download files</p>
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
         <TabsList className="grid w-full grid-cols-4">
-          <TabsTrigger value="fetch">Fetch/Upload</TabsTrigger>
-          <TabsTrigger value="filter">Filter & Select</TabsTrigger>
-          <TabsTrigger value="prepare">Prepare</TabsTrigger>
-          <TabsTrigger value="visualize">Visualize</TabsTrigger>
+          <TabsTrigger value="upload">Upload Protein</TabsTrigger>
+          <TabsTrigger value="ligands">Add Ligands</TabsTrigger>
+          <TabsTrigger value="docking">Start Docking</TabsTrigger>
+          <TabsTrigger value="results">View Results</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="fetch" className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center">
-                  <Search className="h-5 w-5 mr-2 text-blue-600" />
-                  Fetch from PDB
-                </CardTitle>
-                <CardDescription>
-                  Download protein structures from RCSB Protein Data Bank (comma-separated PDB IDs)
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="pdb-input">PDB IDs</Label>
-                  <div className="flex space-x-2">
-                    <Input 
-                      id="pdb-input" 
-                      placeholder="e.g., 1HSG, 3CL0, 6LU7"
-                      value={pdbIds}
-                      onChange={(e) => setPdbIds(e.target.value)}
-                      className="flex-1"
-                    />
-                    <Button 
-                      onClick={handleFetchFromPDB}
-                      disabled={fetching || !pdbIds.trim()}
-                    >
-                      {fetching ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Search className="h-4 w-4" />
-                      )}
-                    </Button>
-                  </div>
-                </div>
-                <div className="text-sm text-gray-600">
-                  Popular targets: 1HSG (HIV protease), 3CL0 (SARS-CoV), 6LU7 (COVID-19)
-                </div>
-              </CardContent>
-            </Card>
+        <TabsContent value="upload" className="space-y-6">
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
+            <CardHeader>
+              <CardTitle>Upload Protein Structure</CardTitle>
+              <CardDescription>Upload your protein structure in PDB format.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <FileUploader
+                acceptedTypes=".pdb"
+                title="Upload PDB File"
+                description="Drag and drop your PDB file here"
+                onFileUpload={handlePdbFileUpload}
+              />
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center">
-                  <Upload className="h-5 w-5 mr-2 text-green-600" />
-                  Upload Structure
-                </CardTitle>
-                <CardDescription>
-                  Upload your own protein structure files
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center">
-                  <Upload className="h-8 w-8 mx-auto mb-2 text-gray-400" />
-                  <p className="text-sm text-gray-600 mb-2">
-                    Drop files here or click to browse
-                  </p>
-                  <p className="text-xs text-gray-500">
-                    Supports: PDB, PDBQT, MOL2, CIF
-                  </p>
-                  <input 
-                    type="file" 
-                    accept=".pdb,.pdbqt,.mol2,.cif"
-                    className="hidden"
-                    multiple
-                  />
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+              <div className="space-y-2">
+                <Label htmlFor="protein-name">Protein Name</Label>
+                <Input
+                  type="text"
+                  id="protein-name"
+                  placeholder="Enter protein name"
+                  value={proteinName}
+                  onChange={(e) => setProteinName(e.target.value)}
+                  className="bg-white/80"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="protein-description">Protein Description</Label>
+                <Input
+                  type="text"
+                  id="protein-description"
+                  placeholder="Enter protein description (optional)"
+                  value={proteinDescription}
+                  onChange={(e) => setProteinDescription(e.target.value)}
+                  className="bg-white/80"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label>Ligand Type</Label>
+                <Select value={ligandType} onValueChange={setLigandType}>
+                  <SelectTrigger className="w-full bg-white/80">
+                    <SelectValue placeholder="Select ligand type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="small_molecule">Small Molecule</SelectItem>
+                    <SelectItem value="peptide">Peptide</SelectItem>
+                    <SelectItem value="dna">DNA</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <Button
+                className="w-full bg-blue-600 hover:bg-blue-700"
+                onClick={handleProteinUpload}
+                disabled={processing}
+              >
+                {processing ? 'Uploading...' : 'Upload Protein'}
+              </Button>
+
+              {uploadProgress > 0 && (
+                <Progress value={uploadProgress} className="mt-4" />
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
 
-        <TabsContent value="filter" className="space-y-6">
-          <ProteinFilters />
-          
-          <Card>
+        <TabsContent value="ligands" className="space-y-6">
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
             <CardHeader>
-              <CardTitle className="flex items-center">
-                <Filter className="h-5 w-5 mr-2 text-purple-600" />
-                Available Proteins
-              </CardTitle>
-              <CardDescription>
-                Select proteins for preparation and docking
-              </CardDescription>
+              <CardTitle>Add Ligands for Docking</CardTitle>
+              <CardDescription>Upload ligand files to prepare for docking.</CardDescription>
             </CardHeader>
-            <CardContent>
-              {isLoading ? (
-                <div className="text-center py-8">
-                  <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4" />
-                  <p>Loading proteins...</p>
-                </div>
-              ) : proteins && proteins.length > 0 ? (
-                <div className="space-y-2">
-                  {proteins.map((protein) => (
-                    <div key={protein.id} className="flex items-center justify-between p-3 border rounded-lg hover:bg-gray-50">
-                      <div className="flex items-center space-x-3">
-                        <Checkbox 
-                          checked={selectedProteins.includes(protein.id)}
-                          onCheckedChange={(checked) => {
-                            setSelectedProteins(prev => 
-                              checked ? [...prev, protein.id] : prev.filter(id => id !== protein.id)
-                            );
-                          }}
-                        />
-                        <div>
-                          <span className="font-medium">{protein.name}</span>
-                          {protein.pdb_id && (
-                            <Badge variant="outline" className="ml-2">{protein.pdb_id}</Badge>
-                          )}
-                          <div className="text-sm text-gray-600">
-                            {protein.resolution != null && `Resolution: ${protein.resolution} Å | `}
-                            {protein.method && `Method: ${protein.method} | `}
-                            {protein.residues && `Residues: ${protein.residues}`}
-                          </div>
-                          {protein.chains && (
-                            <div className="text-sm">
-                              Chains: {protein.chains.split(', ').map(chain => (
-                                <label key={`${protein.id}-${chain}`} className="inline-flex items-center ml-2">
-                                  <Checkbox
-                                    id={`${protein.id}-${chain}`}
-                                    checked={chainSelections[protein.id]?.includes(chain)}
-                                    onCheckedChange={(checked) => handleChainSelection(protein.id, chain, checked as boolean)}
-                                  />
-                                  <span className="ml-1">{chain}</span>
-                                </label>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex space-x-2">
-                        <Badge className={
-                          protein.preparation_status === 'completed' ? 'bg-green-100 text-green-800' :
-                          protein.preparation_status === 'processing' ? 'bg-blue-100 text-blue-800' :
-                          protein.preparation_status === 'failed' ? 'bg-red-100 text-red-800' :
-                          'bg-yellow-100 text-yellow-800'
-                        }>
-                          {protein.preparation_status}
-                        </Badge>
-                        <Button size="sm" variant="destructive" onClick={() => handleDeleteProtein(protein.id)}>
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-center py-8">
-                  <Dna className="h-16 w-16 text-gray-300 mx-auto mb-4" />
-                  <p className="text-gray-500 mb-4">No proteins available</p>
-                  <p className="text-sm text-gray-400">Fetch or upload proteins to get started</p>
+            <CardContent className="space-y-4">
+              <FileUploader
+                acceptedTypes=".mol2,.sdf,.pdbqt"
+                title="Upload Ligand File"
+                description="Supported formats: .mol2, .sdf, .pdbqt"
+                onFileUpload={handleLigandFileUpload}
+              />
+
+              <div className="space-y-2">
+                <Label htmlFor="ligand-name">Ligand Name</Label>
+                <Input
+                  type="text"
+                  id="ligand-name"
+                  placeholder="Enter ligand name"
+                  value={ligandNameInput}
+                  onChange={(e) => setLigandNameInput(e.target.value)}
+                  className="bg-white/80"
+                />
+              </div>
+
+              <Button
+                className="w-full bg-blue-600 hover:bg-blue-700"
+                onClick={handleLigandAdd}
+                disabled={!ligandNameInput || !ligandFile}
+              >
+                Add Ligand
+              </Button>
+
+              {ligands.length > 0 && (
+                <div className="space-y-4 mt-4">
+                  <h3 className="text-lg font-semibold">Uploaded Ligands</h3>
+                  <ul className="list-none space-y-2">
+                    {ligands.map((ligand, index) => (
+                      <li key={index} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                        <span>{ligand.name}</span>
+                        <span>{ligand.file.name}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </CardContent>
           </Card>
         </TabsContent>
 
-        <TabsContent value="prepare" className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center">
-                  <Atom className="h-5 w-5 mr-2 text-orange-600" />
-                  Preparation Settings
-                </CardTitle>
-                <CardDescription>
-                  Configure protein preparation parameters
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-4">
-                  <div className="flex items-center space-x-2">
-                    <Checkbox 
-                      id="remove-water"
-                      checked={preparationSettings.remove_water}
-                      onCheckedChange={(checked) => 
-                        setPreparationSettings(prev => ({ ...prev, remove_water: checked as boolean }))
-                      }
-                    />
-                    <Label htmlFor="remove-water">Remove water molecules</Label>
-                  </div>
-                  
-                  <div className="flex items-center space-x-2">
-                    <Checkbox 
-                      id="add-hydrogens"
-                      checked={preparationSettings.add_hydrogens}
-                      onCheckedChange={(checked) => 
-                        setPreparationSettings(prev => ({ ...prev, add_hydrogens: checked as boolean }))
-                      }
-                    />
-                    <Label htmlFor="add-hydrogens">Add hydrogen atoms</Label>
-                  </div>
-                  
-                  <div className="flex items-center space-x-2">
-                    <Checkbox 
-                      id="assign-charges"
-                      checked={preparationSettings.assign_charges}
-                      onCheckedChange={(checked) => 
-                        setPreparationSettings(prev => ({ ...prev, assign_charges: checked as boolean }))
-                      }
-                    />
-                    <Label htmlFor="assign-charges">Assign partial charges</Label>
-                  </div>
-                  
-                  <div className="flex items-center space-x-2">
-                    <Checkbox 
-                      id="remove-heteroatoms"
-                      checked={preparationSettings.remove_heteroatoms}
-                      onCheckedChange={(checked) => 
-                        setPreparationSettings(prev => ({ ...prev, remove_heteroatoms: checked as boolean }))
-                      }
-                    />
-                    <Label htmlFor="remove-heteroatoms">Remove heteroatoms</Label>
-                  </div>
+        <TabsContent value="docking" className="space-y-6">
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
+            <CardHeader>
+              <CardTitle>Start Molecular Docking</CardTitle>
+              <CardDescription>Select ligands and start the docking process.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {ligands.length > 0 ? (
+                <>
+                  <h3 className="text-lg font-semibold">Select Ligands</h3>
+                  <ul className="list-none space-y-2">
+                    {ligands.map((ligand, index) => (
+                      <li key={index} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                        <div className="flex items-center space-x-3">
+                          <input
+                            type="checkbox"
+                            id={`ligand-${index}`}
+                            checked={selectedLigands.includes(ligand.name)}
+                            onChange={() => handleLigandSelect(ligand.name)}
+                            className="rounded"
+                          />
+                          <label htmlFor={`ligand-${index}`} className="cursor-pointer">
+                            {ligand.name}
+                          </label>
+                        </div>
+                        <span>{ligand.file.name}</span>
+                      </li>
+                    ))}
+                  </ul>
 
-                  <div className="flex items-center space-x-2">
-                    <Checkbox 
-                      id="optimize-side-chains"
-                      checked={preparationSettings.optimize_side_chains}
-                      onCheckedChange={(checked) => 
-                        setPreparationSettings(prev => ({ ...prev, optimize_side_chains: checked as boolean }))
-                      }
-                    />
-                    <Label htmlFor="optimize-side-chains">Optimize side chains</Label>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="ph">pH Value</Label>
-                    <Input 
-                      id="ph"
-                      type="number"
-                      step="0.1"
-                      min="1"
-                      max="14"
-                      value={preparationSettings.ph}
-                      onChange={(e) => 
-                        setPreparationSettings(prev => ({ ...prev, ph: parseFloat(e.target.value) }))
-                      }
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="output-format">Output Format</Label>
-                    <Select 
-                      value={preparationSettings.output_format}
-                      onValueChange={(value) => 
-                        setPreparationSettings(prev => ({ ...prev, output_format: value }))
-                      }
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="pdbqt">PDBQT (AutoDock)</SelectItem>
-                        <SelectItem value="pdb">PDB</SelectItem>
-                        <SelectItem value="mol2">MOL2</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <Button
+                    className="w-full bg-blue-600 hover:bg-blue-700"
+                    onClick={handleStartDocking}
+                    disabled={processing || selectedLigands.length === 0}
+                  >
+                    {processing ? 'Processing...' : 'Start Docking'}
+                  </Button>
+                </>
+              ) : (
+                <div className="text-center py-8">
+                  <AlertCircle className="h-10 w-10 text-gray-400 mx-auto mb-4" />
+                  <p className="text-lg text-gray-600">No ligands uploaded. Please upload ligands to start docking.</p>
                 </div>
-
-                <Button 
-                  className="w-full"
-                  onClick={handlePrepareProteins}
-                  disabled={selectedProteins.length === 0 || selectedProteins.some(id => 
-                    proteins?.find(p => p.id === id)?.preparation_status === 'processing' ||
-                    proteins?.find(p => p.id === id)?.preparation_status === 'completed'
-                  )}
-                >
-                  Prepare Selected Proteins
-                </Button>
-              </CardContent>
-            </Card>
-
-            <div className="space-y-6">
-              {processingProteins.length > 0 && (
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Processing Proteins</CardTitle>
-                    <CardDescription>Currently preparing proteins...</CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="space-y-4">
-                      {processingProteins.map((protein) => (
-                        <div key={protein.id} className="flex items-center space-x-3">
-                          <Loader2 className="h-6 w-6 animate-spin text-blue-500" />
-                          <span>{protein.name} ({protein.pdb_id})</span>
-                        </div>
-                      ))}
-                    </div>
-                  </CardContent>
-                </Card>
               )}
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>Ready for Docking</CardTitle>
-                  <CardDescription>
-                    Proteins prepared and ready for molecular docking
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  {readyForDockingProteins.length > 0 ? (
-                    <div className="space-y-2">
-                      {readyForDockingProteins.map((protein) => (
-                        <div key={protein.id} className="flex items-center justify-between p-3 border rounded-lg bg-green-50">
-                          <div>
-                            <span className="font-medium">{protein.name}</span>
-                            {protein.pdb_id && (
-                              <Badge variant="outline" className="ml-2">{protein.pdb_id}</Badge>
-                            )}
-                            <div className="text-sm text-gray-600">
-                              {protein.resolution != null && `Resolution: ${protein.resolution} Å | `}
-                              {protein.method && `Method: ${protein.method} | `}
-                              {protein.residues && `Residues: ${protein.residues}`}
-                            </div>
-                          </div>
-                          <div className="flex space-x-2">
-                            <Button size="sm" variant="outline" onClick={() => handleView(protein)}>
-                              <Eye className="h-4 w-4 mr-1" />
-                              View
-                            </Button>
-                            <Button size="sm" variant="outline" onClick={() => handleDownload(protein)}>
-                              <Download className="h-4 w-4 mr-1" />
-                              Download
-                            </Button>
-                            <Button size="sm" variant="destructive" onClick={() => handleDeleteProtein(protein.id)}>
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="text-center py-8">
-                      <Atom className="h-16 w-16 text-gray-300 mx-auto mb-4" />
-                      <p className="text-gray-500 mb-2">No proteins ready yet</p>
-                      <p className="text-sm text-gray-400">Prepare proteins to make them ready for docking</p>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-          </div>
+            </CardContent>
+          </Card>
         </TabsContent>
 
-        <TabsContent value="visualize" className="space-y-6">
-          <ProteinVisualization selectedProtein={selectedProteins[0] || null} fileContent={fileContentForView} />
+        <TabsContent value="results" className="space-y-6">
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
+            <CardHeader>
+              <CardTitle>Docking Results</CardTitle>
+              <CardDescription>View and analyze the results of the molecular docking process.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {jobStatus ? (
+                <p>Job Status: {jobStatus}</p>
+              ) : (
+                <p>Docking results will be displayed here.</p>
+              )}
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
     </div>
