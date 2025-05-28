@@ -7,13 +7,18 @@ import { useToast } from '@/hooks/use-toast';
 export interface Ligand {
   id: string;
   name: string;
-  smiles?: string;
-  inchi?: string;
+  pubchem_id?: string;
+  smiles_string?: string;
   molecular_formula?: string;
   molecular_weight?: number;
+  logp?: number;
+  hbd?: number;
+  hba?: number;
+  rotatable_bonds?: number;
+  lipinski_compliant?: boolean;
   description?: string;
-  file_path?: string;
-  file_url?: string;
+  structure_file_path?: string;
+  structure_file_url?: string;
   preparation_status: 'pending' | 'processing' | 'completed' | 'failed';
   preparation_settings: any;
   created_by: string;
@@ -29,6 +34,7 @@ export const useLigands = () => {
     queryKey: ['ligands', user?.id],
     queryFn: () => apiClient.getLigands(),
     enabled: !!user,
+    refetchInterval: 5000,
   });
 };
 
@@ -54,6 +60,121 @@ export const useCreateLigand = () => {
         variant: "destructive",
         title: "Error",
         description: error.message || "Failed to create ligand",
+      });
+    },
+  });
+};
+
+export const useUpdateLigand = () => {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  
+  return useMutation({
+    mutationFn: ({ id, data }: { id: string; data: Partial<Ligand> }) => {
+      return apiClient.updateLigand(id, data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['ligands'] });
+      toast({
+        title: "Success",
+        description: "Ligand updated successfully",
+      });
+    },
+    onError: (error) => {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: error.message || "Failed to update ligand",
+      });
+    },
+  });
+};
+
+export const useDeleteLigand = () => {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  
+  return useMutation({
+    mutationFn: (id: string) => {
+      return apiClient.deleteLigand(id);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['ligands'] });
+      toast({
+        title: "Success",
+        description: "Ligand deleted successfully",
+      });
+    },
+    onError: (error) => {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: error.message || "Failed to delete ligand",
+      });
+    },
+  });
+};
+
+export const useFetchFromPubChem = () => {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  
+  return useMutation({
+    mutationFn: ({ cid, name }: { cid: string; name?: string }) => {
+      return apiClient.request('/ligands/fetch-pubchem', {
+        method: 'POST',
+        body: JSON.stringify({ cid, name }),
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['ligands'] });
+      toast({
+        title: "Success",
+        description: "Ligand fetched from PubChem successfully",
+      });
+    },
+    onError: (error) => {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: error.message || "Failed to fetch ligand from PubChem",
+      });
+    },
+  });
+};
+
+export const useProcessLigands = () => {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  
+  return useMutation({
+    mutationFn: ({ ligand_ids, filters }: { ligand_ids: string[]; filters?: any }) => {
+      return apiClient.request('/ligands/process', {
+        method: 'POST',
+        body: JSON.stringify({ ligand_ids, filters }),
+      });
+    },
+    onSuccess: (data: any) => {
+      queryClient.invalidateQueries({ queryKey: ['ligands'] });
+      toast({
+        title: "Success",
+        description: `Processing started for ${data.results.length} ligands`,
+      });
+      if (data.errors.length > 0) {
+        data.errors.forEach((error: any) => {
+          toast({
+            variant: "destructive",
+            title: "Processing Error",
+            description: `Failed to process ligand ${error.ligand_id}: ${error.error}`,
+          });
+        });
+      }
+    },
+    onError: (error) => {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: error.message || "Failed to process ligands",
       });
     },
   });

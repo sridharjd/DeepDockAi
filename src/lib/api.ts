@@ -1,3 +1,4 @@
+
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 interface RequestOptions extends RequestInit {
@@ -93,6 +94,31 @@ class ApiClient {
     return this.request<any>('/ligands', {
       method: 'POST',
       body: JSON.stringify(data),
+    });
+  }
+
+  async updateLigand(id: string, data: any) {
+    return this.request<any>(`/ligands/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteLigand(id: string) {
+    return this.request<void>(`/ligands/${id}`, { method: 'DELETE' });
+  }
+
+  async fetchLigandFromPubChem(cid: string, name?: string) {
+    return this.request<any>('/ligands/fetch-pubchem', {
+      method: 'POST',
+      body: JSON.stringify({ cid, name }),
+    });
+  }
+
+  async processLigands(ligand_ids: string[], filters?: any) {
+    return this.request<any>('/ligands/process', {
+      method: 'POST',
+      body: JSON.stringify({ ligand_ids, filters }),
     });
   }
 

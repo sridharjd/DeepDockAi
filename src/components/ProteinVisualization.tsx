@@ -288,6 +288,7 @@ const ProteinVisualization = ({ selectedProtein, fileContent }: ProteinVisualiza
       document.body.appendChild(link);
       link.click();
       link.remove();
+      window.URL.revokeObjectURL(url);
     }
   };
 
