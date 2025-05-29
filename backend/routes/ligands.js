@@ -52,7 +52,10 @@ module.exports = (rdkit) => {
             }
           );
 
+          console.log(`PubChem response for CID ${cid}:`, JSON.stringify(response.data, null, 2));
+
           if (!response.data?.PropertyTable?.Properties?.length) {
+            console.error(`No properties found for CID ${cid}:`, response.data);
             throw new Error(`No properties found for CID ${cid}`);
           }
 
@@ -60,7 +63,7 @@ module.exports = (rdkit) => {
           const smiles = property.CanonicalSMILES || property.IsomericSMILES || '';
 
           if (!smiles) {
-            console.warn(`No SMILES for CID ${cid}: ${JSON.stringify(property)}`);
+            console.warn(`No SMILES for CID ${cid}:`, JSON.stringify(property));
           }
 
           if (!property.MolecularWeight) {
@@ -73,7 +76,7 @@ module.exports = (rdkit) => {
           }
 
           const compoundData = {
-            cid,
+            cid: String(property.CID),
             iupac_name: property.IUPACName || 'N/A',
             molecular_formula: property.MolecularFormula || 'N/A',
             molecular_weight: property.MolecularWeight,
@@ -85,32 +88,33 @@ module.exports = (rdkit) => {
             fetched_at: new Date().toISOString(),
           };
 
+          console.log(`Constructed compoundData for CID ${cid}:`, JSON.stringify(compoundData, null, 2));
           await delay(baseDelay);
           return { status: 'fulfilled', value: compoundData };
         } catch (error) {
           if (error.response) {
             if (error.response.status === 503) {
-              console.warn(`503 Service Unavailable for CID ${cid}, retrying...`);
+              console.warn(`503 Service Unavailable for CID ${cid}, retrying...`, error.response.data);
               await delay(baseDelay * 4);
               continue;
             }
             if (error.response.status === 404) {
+              console.error(`CID ${cid} not found in PubChem:`, error.response.data);
               return { status: 'rejected', reason: new Error(`CID ${cid} not found in PubChem`) };
             }
             if (error.response.status === 429) {
-              console.warn(`Rate limit exceeded for CID ${cid}, retrying...`);
+              console.warn(`Rate limit exceeded for CID ${cid}, retrying...`, error.response.data);
               await delay(baseDelay * 6);
               continue;
             }
           }
-          console.error(`Error fetching CID ${cid}:`, error.message);
+          console.error(`Error fetching CID ${cid}:`, error.message, error.response?.data || {});
           return { status: 'rejected', reason: error };
         }
       }
       return { status: 'rejected', reason: new Error(`Failed to fetch data for CID ${cid} after ${maxRetries} attempts`) };
     });
 
-    // Process up to 5 requests at a time to respect PubChem rate limits
     return limitConcurrency(tasks, 5);
   };
 
@@ -403,41 +407,84 @@ module.exports = (rdkit) => {
     }
   });
 
+
+  router.get('/test-rdkit', (req, res) => {
+  try {
+    const mol = rdkit.get_mol('c1ccccc1'); // Test with benzene SMILES
+    const isValid = mol.is_valid();
+    mol.delete();
+    res.json({ rdkitInitialized: true, isValid });
+  } catch (error) {
+    res.status(500).json({ rdkitInitialized: false, error: error.message });
+  }
+});
+
   // Fetch ligand from PubChem by POST
   router.post('/fetch-pubchem', authenticateToken, async (req, res) => {
-    const { cid, name } = req.body;
+  const { cid, name } = req.body;
 
-    if (!cid || !/^\d+$/.test(cid)) {
-      return res.status(400).json({ error: 'Valid PubChem CID is required' });
+  if (!cid || !/^\d+$/.test(cid)) {
+    return res.status(400).json({ error: 'Valid PubChem CID is required' });
+  }
+
+  try {
+    const compoundDataArray = await fetchCompoundData([cid]);
+    console.log(`fetchCompoundData response for CID ${cid}:`, JSON.stringify(compoundDataArray, null, 2));
+
+    if (!compoundDataArray || !Array.isArray(compoundDataArray) || compoundDataArray.length === 0) {
+      console.error(`Empty or invalid response from fetchCompoundData for CID ${cid}`);
+      return res.status(500).json({ error: `No data returned for CID ${cid} from PubChem` });
     }
 
-    try {
-      const [compoundData] = await fetchCompoundData([cid]);
-      if (compoundData.status === 'rejected') {
-        throw compoundData.reason;
+    const compoundData = compoundDataArray[0];
+
+    // Check if the fetch was rejected
+    if (compoundData.status === 'rejected') {
+      if (compoundData.reason.message.includes('not found in PubChem')) {
+        return res.status(404).json({ error: `CID ${cid} not found in PubChem` });
       }
-
-      const rdkitProps = calculateProperties(compoundData.value.smiles);
-
-      const ligandData = {
-        name: name || compoundData.value.iupac_name,
-        pubchem_id: compoundData.value.cid.toString(),
-        smiles_string: compoundData.value.smiles,
-        molecular_formula: compoundData.value.molecular_formula,
-        molecular_weight: compoundData.value.molecular_weight,
-        logp: rdkitProps.logP || compoundData.value.logP,
-        hbd: rdkitProps.h_bond_donors || compoundData.value.h_bond_donors,
-        hba: rdkitProps.h_bond_acceptors || compoundData.value.h_bond_acceptors,
-        rotatable_bonds: rdkitProps.rotatable_bonds || compoundData.value.rotatable_bonds,
-        tpsa: rdkitProps.tpsa,
-      };
-
-      res.status(200).json(ligandData);
-    } catch (error) {
-      console.error('Fetch PubChem ligand error:', error);
-      res.status(500).json({ error: error.message || 'Failed to fetch from PubChem' });
+      throw compoundData.reason;
     }
-  });
+
+    // Validate compoundData.value
+    if (!compoundData.value) {
+      console.error(`No value in compoundData for CID ${cid}:`, compoundData);
+      return res.status(400).json({ error: `No data returned for CID ${cid} from PubChem` });
+    }
+
+    const { cid: pubchemCid, smiles } = compoundData.value;
+    if (!pubchemCid || !smiles) {
+      console.error(`Missing required fields in compoundData.value for CID ${cid}:`, {
+        hasCid: !!pubchemCid,
+        hasSmiles: !!smiles,
+        value: compoundData.value,
+      });
+      return res.status(400).json({
+        error: `Missing ${!pubchemCid ? 'CID' : ''}${!pubchemCid && !smiles ? ' and ' : ''}${!smiles ? 'SMILES' : ''} for CID ${cid} from PubChem`,
+      });
+    }
+
+    const rdkitProps = calculateProperties(smiles);
+
+    const ligandData = {
+      name: name || compoundData.value.iupac_name || `PubChem CID ${cid}`,
+      pubchem_id: String(pubchemCid),
+      smiles_string: smiles,
+      molecular_formula: compoundData.value.molecular_formula || 'N/A',
+      molecular_weight: compoundData.value.molecular_weight || null,
+      logp: rdkitProps.logP || compoundData.value.logP || null,
+      hbd: rdkitProps.h_bond_donors || compoundData.value.h_bond_donors || null,
+      hba: rdkitProps.h_bond_acceptors || compoundData.value.h_bond_acceptors || null,
+      rotatable_bonds: compoundData.value.rotatable_bonds || null,
+      tpsa: rdkitProps.tpsa || null,
+    };
+
+    res.status(200).json(ligandData);
+  } catch (error) {
+    console.error('Fetch PubChem ligand error for CID', cid, ':', error.message, error.stack);
+    res.status(500).json({ error: error.message || 'Failed to fetch from PubChem' });
+  }
+});
 
   // Process ligands with molecular filters
   router.post('/process', authenticateToken, async (req, res) => {

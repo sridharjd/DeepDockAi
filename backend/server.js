@@ -89,12 +89,13 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Initialize RDKit (placeholder - replace with actual RDKit initialization)
+const RDKit = require('@rdkit/rdkit');
 let rdkit = null;
 try {
-  // rdkit = require('@rdkit/rdkit'); // Uncomment when RDKit is available
-  console.log('RDKit initialization skipped - not available');
+  rdkit = RDKit.initRDKitModule(); // Initialize RDKit
+  console.log('RDKit initialized successfully');
 } catch (error) {
-  console.warn('RDKit not available:', error.message);
+  console.error('Failed to initialize RDKit:', error.message);
 }
 
 // Routes

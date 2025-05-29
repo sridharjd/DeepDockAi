@@ -224,44 +224,53 @@ const LigandWorkflow = () => {
 
   // Handle PubChem fetch
   const handlePubChemFetch = async () => {
-    if (!pubchemId.trim() || !/^\d+$/.test(pubchemId.trim())) {
-      toast({
-        variant: 'destructive',
-        title: 'Invalid CID',
-        description: 'PubChem CID must be a number',
-      });
-      return;
-    }
+  if (!pubchemId.trim() || !/^\d+$/.test(pubchemId.trim())) {
+    toast({
+      variant: 'destructive',
+      title: 'Invalid CID',
+      description: 'PubChem CID must be a number',
+    });
+    return;
+  }
 
-    try {
-      const response = await fetchFromPubChem.mutateAsync({
-        cid: pubchemId.trim(),
-        name: ligandName.trim() || undefined,
-      });
+  try {
+    const response = await fetchFromPubChem.mutateAsync({
+      cid: pubchemId.trim(),
+      name: ligandName.trim() || undefined,
+    });
 
-      const newLigand: UploadedLigand = {
-        name: response.name || `PubChem CID ${pubchemId}`,
-        pubchem_id: response.pubchem_id,
-        smiles_string: response.smiles_string,
-        source: 'pubchem',
-      };
-      setUploadedLigands(prev => [...prev, newLigand]);
-      setShowFilters(true);
-      setPubchemId('');
-      setLigandName('');
-      setCurrentPage(1);
-      toast({
-        title: 'Success',
-        description: `Fetched ligand: ${newLigand.name}`,
-      });
-    } catch (error: any) {
-      toast({
-        variant: 'destructive',
-        title: 'Fetch Error',
-        description: error.message || 'Failed to fetch from PubChem',
-      });
+    const newLigand: UploadedLigand = {
+      name: response.name || `PubChem CID ${pubchemId}`,
+      pubchem_id: response.pubchem_id,
+      smiles_string: response.smiles_string,
+      source: 'pubchem',
+    };
+    setUploadedLigands(prev => [...prev, newLigand]);
+    setShowFilters(true);
+    setPubchemId('');
+    setLigandName('');
+    setCurrentPage(1);
+    toast({
+      title: 'Success',
+      description: `Fetched ligand: ${newLigand.name}`,
+    });
+  } catch (error: any) {
+    console.error('Frontend fetch error for CID', pubchemId, ':', error.message);
+    let description = 'Failed to fetch from PubChem';
+    if (error.message.includes('not found in PubChem')) {
+      description = `CID ${pubchemId} not found in PubChem`;
+    } else if (error.message.includes('Missing CID')) {
+      description = `Invalid data for CID ${pubchemId}. Please try again or use a different CID.`;
+    } else if (error.message) {
+      description = error.message;
     }
-  };
+    toast({
+      variant: 'destructive',
+      title: 'Fetch Error',
+      description,
+    });
+  }
+};
 
   // Handle SMILES add
   const handleSmilesAdd = () => {
