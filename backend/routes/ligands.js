@@ -1,4 +1,3 @@
-
 const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { pool } = require('../config/database');
@@ -6,6 +5,7 @@ const authenticateToken = require('../middleware/auth');
 const path = require('path');
 const fs = require('fs').promises;
 const axios = require('axios');
+const { Worker } = require('worker_threads');
 
 const router = express.Router();
 
@@ -31,7 +31,7 @@ const limitConcurrency = async (tasks, maxConcurrency) => {
   return Promise.allSettled(results);
 };
 
-// Export as a factory function to accept RDKit instance
+// Export as a factory function
 module.exports = (rdkit) => {
   // Utility: Delay function for rate limiting
   const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -52,19 +52,12 @@ module.exports = (rdkit) => {
             }
           );
 
-          console.log(`PubChem response for CID ${cid}:`, JSON.stringify(response.data, null, 2));
-
           if (!response.data?.PropertyTable?.Properties?.length) {
-            console.error(`No properties found for CID ${cid}:`, response.data);
             throw new Error(`No properties found for CID ${cid}`);
           }
 
           const property = response.data.PropertyTable.Properties[0];
           const smiles = property.CanonicalSMILES || property.IsomericSMILES || '';
-
-          if (!smiles) {
-            console.warn(`No SMILES for CID ${cid}:`, JSON.stringify(property));
-          }
 
           if (!property.MolecularWeight) {
             throw new Error(`Molecular weight missing for CID ${cid}`);
@@ -88,27 +81,23 @@ module.exports = (rdkit) => {
             fetched_at: new Date().toISOString(),
           };
 
-          console.log(`Constructed compoundData for CID ${cid}:`, JSON.stringify(compoundData, null, 2));
           await delay(baseDelay);
           return { status: 'fulfilled', value: compoundData };
         } catch (error) {
           if (error.response) {
             if (error.response.status === 503) {
-              console.warn(`503 Service Unavailable for CID ${cid}, retrying...`, error.response.data);
               await delay(baseDelay * 4);
               continue;
             }
             if (error.response.status === 404) {
-              console.error(`CID ${cid} not found in PubChem:`, error.response.data);
               return { status: 'rejected', reason: new Error(`CID ${cid} not found in PubChem`) };
             }
             if (error.response.status === 429) {
-              console.warn(`Rate limit exceeded for CID ${cid}, retrying...`, error.response.data);
               await delay(baseDelay * 6);
               continue;
             }
           }
-          console.error(`Error fetching CID ${cid}:`, error.message, error.response?.data || {});
+          console.error(`Error fetching CID ${cid}:`, error.message);
           return { status: 'rejected', reason: error };
         }
       }
@@ -118,23 +107,9 @@ module.exports = (rdkit) => {
     return limitConcurrency(tasks, 5);
   };
 
-  // Calculate properties using RDKit
-  const calculateProperties = (smiles) => {
-    if (!rdkit) {
-      console.warn('RDKit not available, returning default properties');
-      return {
-        logP: null,
-        h_bond_donors: null,
-        h_bond_acceptors: null,
-        rotatable_bonds: null,
-        tpsa: null,
-        calculated_at: new Date().toISOString(),
-        error: 'RDKit not initialized',
-      };
-    }
-
+  // Calculate properties using OpenBabel instead of RDKit
+  const calculatePropertiesWithOpenBabel = async (smiles) => {
     if (!smiles) {
-      console.warn('Empty SMILES provided, returning default properties');
       return {
         logP: null,
         h_bond_donors: null,
@@ -145,28 +120,65 @@ module.exports = (rdkit) => {
       };
     }
 
-    let mol = null;
     try {
-      mol = rdkit.get_mol(smiles);
-      if (!mol || !mol.is_valid()) {
-        throw new Error(`Invalid SMILES: ${smiles}`);
-      }
+      // Use OpenBabel worker for property calculation
+      const workerPath = path.join(__dirname, '../workers/propertyCalculationWorker.js');
+      
+      return new Promise((resolve, reject) => {
+        const worker = new Worker(workerPath, {
+          workerData: { smiles }
+        });
 
-      const descriptors = mol.get_descriptors();
-      const logP = descriptors.calcLogP();
-      const hBondDonors = descriptors.calcNumHBD();
-      const hBondAcceptors = descriptors.calcNumHBA();
-      const rotatableBonds = descriptors.calcNumRotatableBonds();
-      const tpsa = descriptors.calcTPSA();
+        worker.on('message', (result) => {
+          if (result.status === 'success') {
+            resolve({
+              logP: result.properties.logP,
+              h_bond_donors: result.properties.hbd,
+              h_bond_acceptors: result.properties.hba,
+              rotatable_bonds: result.properties.rotatable_bonds,
+              tpsa: result.properties.tpsa,
+              calculated_at: new Date().toISOString(),
+            });
+          } else {
+            resolve({
+              logP: null,
+              h_bond_donors: null,
+              h_bond_acceptors: null,
+              rotatable_bonds: null,
+              tpsa: null,
+              calculated_at: new Date().toISOString(),
+              error: result.error,
+            });
+          }
+        });
 
-      return {
-        logP: parseFloat(logP.toFixed(2)),
-        h_bond_donors: hBondDonors,
-        h_bond_acceptors: hBondAcceptors,
-        rotatable_bonds: rotatableBonds,
-        tpsa: parseFloat(tpsa.toFixed(2)),
-        calculated_at: new Date().toISOString(),
-      };
+        worker.on('error', (error) => {
+          console.error('Worker error:', error);
+          resolve({
+            logP: null,
+            h_bond_donors: null,
+            h_bond_acceptors: null,
+            rotatable_bonds: null,
+            tpsa: null,
+            calculated_at: new Date().toISOString(),
+            error: error.message,
+          });
+        });
+
+        // Timeout after 30 seconds
+        setTimeout(() => {
+          worker.terminate();
+          resolve({
+            logP: null,
+            h_bond_donors: null,
+            h_bond_acceptors: null,
+            rotatable_bonds: null,
+            tpsa: null,
+            calculated_at: new Date().toISOString(),
+            error: 'Calculation timeout',
+          });
+        }, 30000);
+      });
     } catch (error) {
       console.error(`Error calculating properties for SMILES ${smiles}:`, error.message);
       return {
@@ -178,10 +190,6 @@ module.exports = (rdkit) => {
         calculated_at: new Date().toISOString(),
         error: error.message,
       };
-    } finally {
-      if (mol) {
-        mol.delete();
-      }
     }
   };
 
@@ -486,7 +494,7 @@ module.exports = (rdkit) => {
   }
 });
 
-  // Process ligands with molecular filters
+  // Process ligands with OpenBabel
   router.post('/process', authenticateToken, async (req, res) => {
     const { ligand_ids, filters, preparation_settings } = req.body;
     const io = req.app.get('io');
@@ -496,62 +504,23 @@ module.exports = (rdkit) => {
     }
 
     try {
-      const validFormats = ['SDF', 'MOL2', 'PDBQT'];
+      const validFormats = ['PDBQT', 'SDF', 'MOL2'];
       if (preparation_settings && !validFormats.includes(preparation_settings.output_format)) {
         return res.status(400).json({ error: 'Invalid output format' });
       }
 
-      let filterQuery = '';
-      const filterParams = [];
-      if (filters) {
-        const conditions = [];
-        if (filters.mw_min) {
-          conditions.push('molecular_weight >= ?');
-          filterParams.push(Number(filters.mw_min));
-        }
-        if (filters.mw_max) {
-          conditions.push('molecular_weight <= ?');
-          filterParams.push(Number(filters.mw_max));
-        }
-        if (filters.logp_min) {
-          conditions.push('logp >= ?');
-          filterParams.push(Number(filters.logp_min));
-        }
-        if (filters.logp_max) {
-          conditions.push('logp <= ?');
-          filterParams.push(Number(filters.logp_max));
-        }
-        if (filters.hbd_max) {
-          conditions.push('hbd <= ?');
-          filterParams.push(Number(filters.hbd_max));
-        }
-        if (filters.hba_max) {
-          conditions.push('hba <= ?');
-          filterParams.push(Number(filters.hba_max));
-        }
-        if (filters.rotatable_bonds_max) {
-          conditions.push('rotatable_bonds <= ?');
-          filterParams.push(Number(filters.rotatable_bonds_max));
-        }
-        if (filters.lipinski_compliant) {
-          conditions.push('lipinski_compliant = ?');
-          filterParams.push(true);
-        }
-        if (conditions.length > 0) {
-          filterQuery = 'AND ' + conditions.join(' AND ');
-        }
-      }
-
-      // Fetch ligands in a single query
+      // Fetch ligands
       const [ligands] = await pool.execute(
-        `SELECT * FROM ligands WHERE id IN (${ligand_ids.map(() => '?').join(',')}) AND created_by = ? ${filterQuery}`,
-        [...ligand_ids, req.user.id, ...filterParams]
+        `SELECT * FROM ligands WHERE id IN (${ligand_ids.map(() => '?').join(',')}) AND created_by = ?`,
+        [...ligand_ids, req.user.id]
       );
 
       const results = [];
       const errors = [];
+
       const tasks = ligands.map(ligand => async () => {
         try {
+          // Update status to processing
           await pool.execute(
             'UPDATE ligands SET preparation_status = ?, preparation_settings = ? WHERE id = ? AND created_by = ?',
             ['processing', JSON.stringify(preparation_settings || {}), ligand.id, req.user.id]
@@ -562,21 +531,47 @@ module.exports = (rdkit) => {
             status: 'processing',
           });
 
-          // Simulate processing (replace with actual processing logic)
-          await delay(2000); // Simulate processing time
+          // Use OpenBabel worker for ligand preparation
+          const workerPath = path.join(__dirname, '../workers/ligandPreparationWorker.js');
+          
+          const result = await new Promise((resolve, reject) => {
+            const worker = new Worker(workerPath, {
+              workerData: {
+                ligand,
+                preparation_settings: preparation_settings || {}
+              }
+            });
 
-          const outputFile = `${ligand.id}.${preparation_settings?.output_format?.toLowerCase() || 'sdf'}`;
-          await pool.execute(
-            'UPDATE ligands SET preparation_status = ?, structure_file_path = ? WHERE id = ? AND created_by = ?',
-            ['completed', outputFile, ligand.id, req.user.id]
-          );
+            worker.on('message', (result) => {
+              resolve(result);
+            });
 
-          io.to(req.user.id).emit('ligandStatusUpdate', {
-            ligand_id: ligand.id,
-            status: 'completed',
+            worker.on('error', (error) => {
+              reject(error);
+            });
+
+            // Timeout after 5 minutes
+            setTimeout(() => {
+              worker.terminate();
+              reject(new Error('Preparation timeout'));
+            }, 300000);
           });
 
-          return { status: 'fulfilled', value: { ligand_id: ligand.id, message: 'Ligand processing started successfully' } };
+          if (result.status === 'success') {
+            await pool.execute(
+              'UPDATE ligands SET preparation_status = ?, structure_file_path = ? WHERE id = ? AND created_by = ?',
+              ['completed', result.outputFile, ligand.id, req.user.id]
+            );
+
+            io.to(req.user.id).emit('ligandStatusUpdate', {
+              ligand_id: ligand.id,
+              status: 'completed',
+            });
+
+            return { status: 'fulfilled', value: { ligand_id: ligand.id, message: 'Ligand prepared successfully' } };
+          } else {
+            throw new Error(result.error);
+          }
         } catch (error) {
           console.error('Error processing ligand:', error);
           await pool.execute(
@@ -591,8 +586,7 @@ module.exports = (rdkit) => {
         }
       });
 
-      // Process up to 10 ligands concurrently
-      const processResults = await limitConcurrency(tasks, 10);
+      const processResults = await limitConcurrency(tasks, 5);
 
       processResults.forEach(result => {
         if (result.status === 'fulfilled') {
@@ -609,7 +603,7 @@ module.exports = (rdkit) => {
     }
   });
 
-  // Calculate molecular properties
+  // Calculate molecular properties using OpenBabel
   router.post('/calculate-properties', authenticateToken, async (req, res) => {
     const { ligand_ids } = req.body;
 
@@ -621,7 +615,7 @@ module.exports = (rdkit) => {
       const results = [];
       const errors = [];
 
-      // Fetch ligands in a single query
+      // Fetch ligands
       const [ligands] = await pool.execute(
         `SELECT * FROM ligands WHERE id IN (${ligand_ids.map(() => '?').join(',')}) AND created_by = ?`,
         [...ligand_ids, req.user.id]
@@ -630,7 +624,7 @@ module.exports = (rdkit) => {
       const tasks = ligands.map(ligand => async () => {
         try {
           const calculatedProps = ligand.smiles_string
-            ? calculateProperties(ligand.smiles_string)
+            ? await calculatePropertiesWithOpenBabel(ligand.smiles_string)
             : {
                 logP: null,
                 h_bond_donors: null,
@@ -695,7 +689,6 @@ module.exports = (rdkit) => {
         }
       });
 
-      // Process up to 10 calculations concurrently
       const calcResults = await limitConcurrency(tasks, 10);
 
       calcResults.forEach(result => {
