@@ -8,7 +8,8 @@ interface FileUploaderProps {
   acceptedTypes: string;
   title: string;
   description: string;
-  onFileUpload?: (file: File) => void;
+  onFileUpload: (file: File) => void;
+  disabled?: boolean;
 }
 
 const FileUploader: React.FC<FileUploaderProps> = ({ 

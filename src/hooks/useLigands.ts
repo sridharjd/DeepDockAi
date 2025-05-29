@@ -36,7 +36,8 @@ export const useLigands = () => {
     queryKey: ['ligands', user?.id],
     queryFn: () => apiClient.getLigands(),
     enabled: !!user,
-    refetchInterval: 1000,
+    refetchInterval: false, // Disable automatic refetching
+    staleTime: 5 * 60 * 1000, // Cache for 5 minutes
   });
 };
 

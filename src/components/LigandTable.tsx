@@ -1,24 +1,49 @@
-
-import React, { useState, useMemo} from 'react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import React, { useState, useMemo } from 'react';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Eye, Download, Atom, RefreshCw, Trash2 } from 'lucide-react';
-import { useLigands, useProcessLigands, useDeleteLigand, Ligand } from '@/hooks/useLigands';
-import { useToast } from '@/hooks/use-toast';
-import LigandVisualization from '@/components/LigandVisualization';
+import { Loader2, AlertCircle, CheckCircle, Clock, XCircle } from 'lucide-react';
+import { useToast } from '@/components/ui/use-toast';
+import { apiClient } from '@/lib/api';
 
-const LigandTable = () => {
-  const { data: ligands, isLoading } = useLigands();
-  const processLigands = useProcessLigands();
-  const deleteLigand = useDeleteLigand();
+interface Ligand {
+  id: string;
+  name: string;
+  pubchem_id?: string;
+  smiles_string?: string;
+  preparation_status: 'pending' | 'processing' | 'completed' | 'failed';
+  structure_file_path?: string;
+  molecular_formula?: string;
+  created_by: string;
+}
+
+interface LigandTableProps {
+  ligands: Ligand[];
+  isLoading: boolean;
+  selectedLigandIds: string[];
+  onSelectionChange: (selectedIds: string[]) => void;
+}
+
+const LigandTable: React.FC<LigandTableProps> = ({
+  ligands,
+  isLoading,
+  selectedLigandIds,
+  onSelectionChange,
+}) => {
   const { toast } = useToast();
   const [sortField, setSortField] = useState<keyof Ligand>('name');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
-  const [filterStatus, setFilterStatus] = useState<string>('all');
-  const [selectedLigand, setSelectedLigand] = useState<Ligand | null>(null);
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
 
+  // Handle sorting
   const handleSort = (field: keyof Ligand) => {
     if (field === sortField) {
       setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
@@ -28,194 +53,184 @@ const LigandTable = () => {
     }
   };
 
-  const sortedLigands = useMemo(() => {
-    if (!ligands) return [];
-    let filtered = ligands;
-    if (filterStatus !== 'all') {
-      filtered = ligands.filter(ligand => ligand.preparation_status === filterStatus);
-    }
-    return filtered.sort((a, b) => {
-      const aValue = a[sortField] ?? '';
-      const bValue = b[sortField] ?? '';
-      if (typeof aValue === 'number' && typeof bValue === 'number') {
-        return sortOrder === 'asc' ? aValue - bValue : bValue - aValue;
-      }
-      return sortOrder === 'asc'
-        ? String(aValue).localeCompare(String(bValue))
-        : String(bValue).localeCompare(String(aValue));
+  // Sorted and paginated ligands
+  const sortedAndPaginatedLigands = useMemo(() => {
+    const sorted = [...ligands].sort((a, b) => {
+      const aValue = a[sortField] || '';
+      const bValue = b[sortField] || '';
+      if (aValue < bValue) return sortOrder === 'asc' ? -1 : 1;
+      if (aValue > bValue) return sortOrder === 'asc' ? 1 : -1;
+      return 0;
     });
-  }, [ligands, sortField, sortOrder, filterStatus]);
+    const start = (page - 1) * pageSize;
+    return sorted.slice(start, start + pageSize);
+  }, [ligands, sortField, sortOrder, page]);
 
-  const handleRetry = (ligandId: string) => {
-    processLigands.mutate({
-      ligand_ids: [ligandId],
-      filters: {},
-    });
+  // Handle row selection
+  const handleSelectLigand = (ligandId: string) => {
+    const newSelected = selectedLigandIds.includes(ligandId)
+      ? selectedLigandIds.filter(id => id !== ligandId)
+      : [...selectedLigandIds, ligandId];
+    onSelectionChange(newSelected);
   };
 
-  const handleDelete = (ligandId: string, ligandName: string) => {
-    if (window.confirm(`Are you sure you want to delete "${ligandName}"? This action cannot be undone.`)) {
-      deleteLigand.mutate(ligandId);
+  // Handle select all on current page
+  const handleSelectAll = () => {
+    const currentPageIds = sortedAndPaginatedLigands.map(ligand => ligand.id);
+    const allSelected = currentPageIds.every(id => selectedLigandIds.includes(id));
+    if (allSelected) {
+      onSelectionChange(selectedLigandIds.filter(id => !currentPageIds.includes(id)));
+    } else {
+      onSelectionChange([...new Set([...selectedLigandIds, ...currentPageIds])]);
     }
   };
 
-  const handleView = (ligand: Ligand) => {
-    setSelectedLigand(ligand);
-  };
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'completed':
-        return 'bg-green-100 text-green-700 hover:bg-green-200';
-      case 'processing':
-        return 'bg-yellow-100 text-yellow-700 hover:bg-yellow-200';
-      case 'failed':
-        return 'bg-red-100 text-red-700 hover:bg-red-200';
-      default:
-        return 'bg-slate-100 text-slate-700 hover:bg-slate-200';
+  // Handle ligand deletion
+  const handleDeleteLigand = async (ligandId: string) => {
+    try {
+      await apiClient.deleteLigand(ligandId);
+      toast({
+        title: 'Success',
+        description: 'Ligand deleted successfully',
+      });
+      onSelectionChange(selectedLigandIds.filter(id => id !== ligandId));
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Deletion Error',
+        description: error.message,
+      });
     }
   };
 
-  if (isLoading) {
-    return <div>Loading ligands...</div>;
-  }
+  // Status indicator component
+  const StatusIndicator = ({ status }: { status: Ligand['preparation_status'] }) => {
+    const statusConfig = {
+      pending: { icon: Clock, color: 'text-yellow-500', label: 'Pending' },
+      processing: { icon: Loader2, color: 'text-blue-500 animate-spin', label: 'Processing' },
+      completed: { icon: CheckCircle, color: 'text-green-500', label: 'Completed' },
+      failed: { icon: XCircle, color: 'text-red-500', label: 'Failed' },
+    };
+    const { icon: Icon, color, label } = statusConfig[status];
+    return (
+      <div className="flex items-center space-x-1">
+        <Icon className={`h-4 w-4 ${color}`} />
+        <span>{label}</span>
+      </div>
+    );
+  };
+
+  // Pagination controls
+  const totalPages = Math.ceil(ligands.length / pageSize);
+  const isFirstPage = page === 1;
+  const isLastPage = page === totalPages;
 
   return (
-    <div className="space-y-6">
-      <Card className="border-0 bg-white/60 backdrop-blur-sm">
-        <CardHeader>
-          <CardTitle className="flex items-center">
-            <Atom className="h-5 w-5 mr-2 text-blue-600" />
-            Processed Ligands
-          </CardTitle>
-          <CardDescription>
-            View and manage your processed ligand compounds
-          </CardDescription>
-          <div className="flex space-x-2">
-            <select
-              value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value)}
-              className="border rounded px-2 py-1"
-            >
-              <option value="all">All Statuses</option>
-              <option value="pending">Pending</option>
-              <option value="processing">Processing</option>
-              <option value="completed">Completed</option>
-              <option value="failed">Failed</option>
-            </select>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow className="border-b border-slate-200">
-                  <TableHead onClick={() => handleSort('name')} className="cursor-pointer">
-                    Compound {sortField === 'name' && (sortOrder === 'asc' ? '↑' : '↓')}
-                  </TableHead>
-                  <TableHead onClick={() => handleSort('smiles_string')} className="cursor-pointer">
-                    SMILES {sortField === 'smiles_string' && (sortOrder === 'asc' ? '↑' : '↓')}
-                  </TableHead>
-                  <TableHead onClick={() => handleSort('molecular_weight')} className="cursor-pointer">
-                    MW {sortField === 'molecular_weight' && (sortOrder === 'asc' ? '↑' : '↓')}
-                  </TableHead>
-                  <TableHead onClick={() => handleSort('logp')} className="cursor-pointer">
-                    LogP {sortField === 'logp' && (sortOrder === 'asc' ? '↑' : '↓')}
-                  </TableHead>
-                  <TableHead>HBD/HBA</TableHead>
-                  <TableHead>TPSA</TableHead>
-                  <TableHead onClick={() => handleSort('preparation_status')} className="cursor-pointer">
-                    Status {sortField === 'preparation_status' && (sortOrder === 'asc' ? '↑' : '↓')}
-                  </TableHead>
-                  <TableHead>Actions</TableHead>
+    <div className="space-y-4">
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-12">
+                <Checkbox
+                  checked={
+                    sortedAndPaginatedLigands.length > 0 &&
+                    sortedAndPaginatedLigands.every(ligand =>
+                      selectedLigandIds.includes(ligand.id)
+                    )
+                  }
+                  onCheckedChange={handleSelectAll}
+                  aria-label="Select all ligands on this page"
+                />
+              </TableHead>
+              <TableHead onClick={() => handleSort('name')} className="cursor-pointer">
+                Name {sortField === 'name' && (sortOrder === 'asc' ? '↑' : '↓')}
+              </TableHead>
+              <TableHead onClick={() => handleSort('pubchem_id')} className="cursor-pointer">
+                PubChem ID {sortField === 'pubchem_id' && (sortOrder === 'asc' ? '↑' : '↓')}
+              </TableHead>
+              <TableHead onClick={() => handleSort('smiles_string')} className="cursor-pointer">
+                SMILES {sortField === 'smiles_string' && (sortOrder === 'asc' ? '↑' : '↓')}
+              </TableHead>
+              <TableHead onClick={() => handleSort('preparation_status')} className="cursor-pointer">
+                Status {sortField === 'preparation_status' && (sortOrder === 'asc' ? '↑' : '↓')}
+              </TableHead>
+              <TableHead>Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? (
+              <TableRow>
+                <TableCell colSpan={6} className="text-center">
+                  <Loader2 className="h-6 w-6 animate-spin mx-auto" />
+                </TableCell>
+              </TableRow>
+            ) : sortedAndPaginatedLigands.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={6} className="text-center">
+                  No ligands found
+                </TableCell>
+              </TableRow>
+            ) : (
+              sortedAndPaginatedLigands.map(ligand => (
+                <TableRow key={ligand.id}>
+                  <TableCell>
+                    <Checkbox
+                      checked={selectedLigandIds.includes(ligand.id)}
+                      onCheckedChange={() => handleSelectLigand(ligand.id)}
+                      aria-label={`Select ligand ${ligand.name}`}
+                    />
+                  </TableCell>
+                  <TableCell>{ligand.name}</TableCell>
+                  <TableCell>{ligand.pubchem_id || '-'}</TableCell>
+                  <TableCell className="max-w-xs truncate">{ligand.smiles_string || '-'}</TableCell>
+                  <TableCell>
+                    <StatusIndicator status={ligand.preparation_status} />
+                  </TableCell>
+                  <TableCell>
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => handleDeleteLigand(ligand.id)}
+                      aria-label={`Delete ligand ${ligand.name}`}
+                    >
+                      Delete
+                    </Button>
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {sortedLigands.map((compound) => (
-                  <TableRow key={compound.id} className="border-b border-slate-100 hover:bg-blue-50/50">
-                    <TableCell>
-                      <div>
-                        <p className="font-medium text-slate-800">{compound.name}</p>
-                        <p className="text-sm text-slate-500">{compound.id}</p>
-                        {compound.molecular_formula && (
-                          <p className="text-xs text-slate-400">{compound.molecular_formula}</p>
-                        )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <code className="text-xs bg-slate-100 px-2 py-1 rounded max-w-32 block truncate">
-                        {compound.smiles_string || '-'}
-                      </code>
-                    </TableCell>
-                    <TableCell>{compound.molecular_weight?.toFixed(2) || '-'}</TableCell>
-                    <TableCell>{compound.logp?.toFixed(2) || '-'}</TableCell>
-                    <TableCell>{compound.hbd || '-'}/{compound.hba || '-'}</TableCell>
-                    <TableCell>{compound.tpsa?.toFixed(1) || '-'}</TableCell>
-                    <TableCell>
-                      <Badge className={getStatusColor(compound.preparation_status)}>
-                        {compound.preparation_status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex space-x-1">
-                        <Button 
-                          size="sm" 
-                          variant="ghost" 
-                          className="h-8 w-8 p-0"
-                          onClick={() => handleView(compound)}
-                        >
-                          <Eye className="h-4 w-4" />
-                        </Button>
-                        {compound.structure_file_path && (
-                          <Button size="sm" variant="ghost" className="h-8 w-8 p-0">
-                            <a href={`/api/files/${compound.structure_file_path}`} download>
-                              <Download className="h-4 w-4" />
-                            </a>
-                          </Button>
-                        )}
-                        {compound.preparation_status === 'failed' && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 w-8 p-0"
-                            onClick={() => handleRetry(compound.id)}
-                          >
-                            <RefreshCw className="h-4 w-4" />
-                          </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-8 w-8 p-0 text-red-600 hover:text-red-700 hover:bg-red-50"
-                          onClick={() => handleDelete(compound.id, compound.name)}
-                          disabled={deleteLigand.isPending}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </div>
 
-          {sortedLigands.length === 0 && (
-            <div className="text-center py-8">
-              <Atom className="h-12 w-12 text-slate-300 mx-auto mb-4" />
-              <p className="text-slate-500">No ligands found</p>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {selectedLigand && (
-        <LigandVisualization
-          ligandId={selectedLigand.id}
-          smilesString={selectedLigand.smiles_string}
-          molecularFormula={selectedLigand.molecular_formula}
-        />
-      )}
+      {/* Pagination Controls */}
+      <div className="flex items-center justify-between">
+        <div className="text-sm text-muted-foreground">
+          Showing {Math.min((page - 1) * pageSize + 1, ligands.length)}-
+          {Math.min(page * pageSize, ligands.length)} of {ligands.length} ligands
+        </div>
+        <div className="flex space-x-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setPage(p => p - 1)}
+            disabled={isFirstPage}
+            aria-label="Previous page"
+          >
+            Previous
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setPage(p => p + 1)}
+            disabled={isLastPage}
+            aria-label="Next page"
+          >
+            Next
+          </Button>
+        </div>
+      </div>
     </div>
   );
 };

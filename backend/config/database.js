@@ -8,7 +8,7 @@ const dbConfig = {
   password: process.env.DB_PASSWORD || 'newpass123',
   database: process.env.DB_NAME || 'moldock_pro',
   waitForConnections: true,
-  connectionLimit: 10,
+  connectionLimit: 50,
   queueLimit: 0
 };
 
