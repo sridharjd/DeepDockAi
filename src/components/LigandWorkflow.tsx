@@ -1,29 +1,24 @@
-
 import React, { useState, useEffect } from 'react';
+import { io, Socket } from 'socket.io-client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
-import { Progress } from '@/components/ui/progress';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Slider } from '@/components/ui/slider';
+import { Progress } from '@/components/ui/progress';
+import { Badge } from '@/components/ui/badge';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
+import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
-import { Upload, Database, Beaker, Play, Trash2, Eye, Filter, Download, AlertCircle, CheckCircle, Clock, Atom } from 'lucide-react';
+import { AlertCircle, Upload, Search, Beaker, Download, Trash2, Filter, CheckCircle, XCircle, Clock, Loader2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { 
-  useLigands, 
-  useCreateLigand, 
-  useFetchFromPubChem, 
-  useProcessLigands, 
-  useCalculateMolecularProperties,
-  useDeleteLigand,
-  type Ligand 
-} from '@/hooks/useLigands';
-import LigandVisualization from './LigandVisualization';
-import { io as socketIo, Socket } from 'socket.io-client';
+import { useAuth } from '@/contexts/AuthContext';
+import { useLigands, useCreateLigand, useDeleteLigand, useFetchFromPubChem, useProcessLigands, useCalculateMolecularProperties } from '@/hooks/useLigands';
+import FileUploader from '@/components/FileUploader';
+import LigandTable from '@/components/LigandTable';
+import LigandVisualization from '@/components/LigandVisualization';
+import MolecularFilters from '@/components/MolecularFilters';
 
 const LigandWorkflow = () => {
   const { toast } = useToast();

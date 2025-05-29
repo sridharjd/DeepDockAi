@@ -1,4 +1,3 @@
-
 -- Create database if it doesn't exist
 CREATE DATABASE IF NOT EXISTS moldock_pro;
 USE moldock_pro;
@@ -88,7 +87,7 @@ CREATE TABLE proteins (
     INDEX idx_status (preparation_status)
 );
 
--- Create ligands table
+-- Create ligands table with TPSA column
 CREATE TABLE ligands (
     id VARCHAR(36) PRIMARY KEY DEFAULT (UUID()),
     name VARCHAR(255) NOT NULL,
@@ -101,6 +100,7 @@ CREATE TABLE ligands (
     hbd INT,
     hba INT,
     rotatable_bonds INT,
+    tpsa DECIMAL(8,3),
     lipinski_compliant BOOLEAN DEFAULT FALSE,
     preparation_status ENUM('pending', 'processing', 'completed', 'failed') DEFAULT 'pending',
     preparation_settings JSON,

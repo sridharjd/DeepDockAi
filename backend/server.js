@@ -1,4 +1,3 @@
-
 const http = require('http');
 const { Server } = require('socket.io');
 const express = require('express');
@@ -88,20 +87,10 @@ app.options('*', cors());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Initialize RDKit (placeholder - replace with actual RDKit initialization)
-const RDKit = require('@rdkit/rdkit');
-let rdkit = null;
-try {
-  rdkit = RDKit.initRDKitModule(); // Initialize RDKit
-  console.log('RDKit initialized successfully');
-} catch (error) {
-  console.error('Failed to initialize RDKit:', error.message);
-}
-
-// Routes
+// Routes - removed RDKit dependency since we're using OpenBabel
 app.use('/api/auth', authRoutes);
 app.use('/api/proteins', proteinRoutes(io));
-app.use('/api/ligands', ligandRoutes(rdkit));
+app.use('/api/ligands', ligandRoutes(null)); // Pass null instead of rdkit
 app.use('/api/jobs', jobRoutes);
 app.use('/api/organizations', organizationRoutes);
 
