@@ -1,3 +1,4 @@
+
 const http = require('http');
 const { Server } = require('socket.io');
 const express = require('express');
@@ -73,7 +74,7 @@ app.use(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Ligand-Name'],
     exposedHeaders: ['Content-Length', 'X-Requested-With'],
     preflightContinue: false,
     optionsSuccessStatus: 204,
@@ -87,10 +88,19 @@ app.options('*', cors());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
+// Initialize RDKit (placeholder - replace with actual RDKit initialization)
+let rdkit = null;
+try {
+  // rdkit = require('@rdkit/rdkit'); // Uncomment when RDKit is available
+  console.log('RDKit initialization skipped - not available');
+} catch (error) {
+  console.warn('RDKit not available:', error.message);
+}
+
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/proteins', proteinRoutes(io));
-app.use('/api/ligands', ligandRoutes);
+app.use('/api/ligands', ligandRoutes(rdkit));
 app.use('/api/jobs', jobRoutes);
 app.use('/api/organizations', organizationRoutes);
 

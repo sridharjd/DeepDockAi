@@ -1,3 +1,4 @@
+
 const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { pool } = require('../config/database');
@@ -37,7 +38,7 @@ module.exports = (rdkit) => {
 
   // Fetch compound data from PubChem for multiple CIDs
   const fetchCompoundData = async (cids, maxRetries = 3, baseDelay = 1000, maxMW = 1000) => {
-    const baseUrl = 'https://pubchem.ncbi.nlm.nih Schubert:pubchem.ncbi.nlm.nih.gov/rest/pug';
+    const baseUrl = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug';
     const tasks = cids.map(cid => async () => {
       for (let attempt = 0; attempt < maxRetries; attempt++) {
         try {
@@ -368,7 +369,7 @@ module.exports = (rdkit) => {
   // Fetch ligand from PubChem by CID
   router.get('/fetchPubChem/:cid', authenticateToken, async (req, res) => {
     const { cid } = req.params;
-    const { name } = req.query;
+    const name = req.headers['x-ligand-name'];
 
     if (!cid || !/^\d+$/.test(cid)) {
       return res.status(400).json({ error: 'Valid PubChem CID is required' });
@@ -380,14 +381,55 @@ module.exports = (rdkit) => {
         throw compoundData.reason;
       }
 
-      const rdkitProps = await calculateProperties(compoundData.value.smiles);
+      const rdkitProps = calculateProperties(compoundData.value.smiles);
 
       const ligandData = {
-        ...compoundData.value,
-        ...rdkitProps,
         name: name || compoundData.value.iupac_name,
         pubchem_id: compoundData.value.cid.toString(),
         smiles_string: compoundData.value.smiles,
+        molecular_formula: compoundData.value.molecular_formula,
+        molecular_weight: compoundData.value.molecular_weight,
+        logp: rdkitProps.logP || compoundData.value.logP,
+        hbd: rdkitProps.h_bond_donors || compoundData.value.h_bond_donors,
+        hba: rdkitProps.h_bond_acceptors || compoundData.value.h_bond_acceptors,
+        rotatable_bonds: rdkitProps.rotatable_bonds || compoundData.value.rotatable_bonds,
+        tpsa: rdkitProps.tpsa,
+      };
+
+      res.status(200).json(ligandData);
+    } catch (error) {
+      console.error('Fetch PubChem ligand error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch from PubChem' });
+    }
+  });
+
+  // Fetch ligand from PubChem by POST
+  router.post('/fetch-pubchem', authenticateToken, async (req, res) => {
+    const { cid, name } = req.body;
+
+    if (!cid || !/^\d+$/.test(cid)) {
+      return res.status(400).json({ error: 'Valid PubChem CID is required' });
+    }
+
+    try {
+      const [compoundData] = await fetchCompoundData([cid]);
+      if (compoundData.status === 'rejected') {
+        throw compoundData.reason;
+      }
+
+      const rdkitProps = calculateProperties(compoundData.value.smiles);
+
+      const ligandData = {
+        name: name || compoundData.value.iupac_name,
+        pubchem_id: compoundData.value.cid.toString(),
+        smiles_string: compoundData.value.smiles,
+        molecular_formula: compoundData.value.molecular_formula,
+        molecular_weight: compoundData.value.molecular_weight,
+        logp: rdkitProps.logP || compoundData.value.logP,
+        hbd: rdkitProps.h_bond_donors || compoundData.value.h_bond_donors,
+        hba: rdkitProps.h_bond_acceptors || compoundData.value.h_bond_acceptors,
+        rotatable_bonds: rdkitProps.rotatable_bonds || compoundData.value.rotatable_bonds,
+        tpsa: rdkitProps.tpsa,
       };
 
       res.status(200).json(ligandData);
@@ -455,8 +497,8 @@ module.exports = (rdkit) => {
 
       // Fetch ligands in a single query
       const [ligands] = await pool.execute(
-        `SELECT * FROM ligands WHERE id IN (?) AND created_by = ? ${filterQuery}`,
-        [ligand_ids, req.user.id, ...filterParams]
+        `SELECT * FROM ligands WHERE id IN (${ligand_ids.map(() => '?').join(',')}) AND created_by = ? ${filterQuery}`,
+        [...ligand_ids, req.user.id, ...filterParams]
       );
 
       const results = [];
@@ -534,14 +576,14 @@ module.exports = (rdkit) => {
 
       // Fetch ligands in a single query
       const [ligands] = await pool.execute(
-        'SELECT * FROM ligands WHERE id IN (?) AND created_by = ?',
-        [ligand_ids, req.user.id]
+        `SELECT * FROM ligands WHERE id IN (${ligand_ids.map(() => '?').join(',')}) AND created_by = ?`,
+        [...ligand_ids, req.user.id]
       );
 
       const tasks = ligands.map(ligand => async () => {
         try {
           const calculatedProps = ligand.smiles_string
-            ? await calculateProperties(ligand.smiles_string)
+            ? calculateProperties(ligand.smiles_string)
             : {
                 logP: null,
                 h_bond_donors: null,

@@ -109,16 +109,28 @@ class ApiClient {
   }
 
   async fetchLigandFromPubChem(cid: string, name?: string) {
-    return this.request<any>('/ligands/fetch-pubchem', {
-      method: 'POST',
-      body: JSON.stringify({ cid, name }),
+    return this.request<any>(`/ligands/fetchPubChem/${cid}`, {
+      method: 'GET',
+      ...(name && { 
+        headers: { 
+          ...this.getAuthHeaders(),
+          'X-Ligand-Name': name 
+        }
+      })
     });
   }
 
-  async processLigands(ligand_ids: string[], filters?: any) {
+  async processLigands(ligand_ids: string[], filters?: any, preparation_settings?: any) {
     return this.request<any>('/ligands/process', {
       method: 'POST',
-      body: JSON.stringify({ ligand_ids, filters }),
+      body: JSON.stringify({ ligand_ids, filters, preparation_settings }),
+    });
+  }
+
+  async calculateMolecularProperties(ligand_ids: string[]) {
+    return this.request<any>('/ligands/calculate-properties', {
+      method: 'POST',
+      body: JSON.stringify({ ligand_ids }),
     });
   }
 

@@ -36,8 +36,8 @@ export const useLigands = () => {
     queryKey: ['ligands', user?.id],
     queryFn: () => apiClient.getLigands(),
     enabled: !!user,
-    refetchInterval: false, // Disable automatic refetching
-    staleTime: 5 * 60 * 1000, // Cache for 5 minutes
+    refetchInterval: false,
+    staleTime: 5 * 60 * 1000,
   });
 };
 
@@ -151,10 +151,14 @@ export const useProcessLigands = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: ({ ligand_ids, filters }: { ligand_ids: string[]; filters?: any }) => {
+    mutationFn: ({ ligand_ids, filters, preparation_settings }: { 
+      ligand_ids: string[]; 
+      filters?: any;
+      preparation_settings?: any;
+    }) => {
       return apiClient.request('/ligands/process', {
         method: 'POST',
-        body: JSON.stringify({ ligand_ids, filters }),
+        body: JSON.stringify({ ligand_ids, filters, preparation_settings }),
       });
     },
     onSuccess: (data: any) => {
@@ -194,12 +198,21 @@ export const useCalculateMolecularProperties = () => {
         body: JSON.stringify({ ligand_ids: ligandIds }),
       });
     },
-    onSuccess: () => {
+    onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ['ligands'] });
       toast({
         title: "Success",
-        description: "Molecular properties calculated successfully",
+        description: `Properties calculated for ${data.results.length} ligands`,
       });
+      if (data.errors.length > 0) {
+        data.errors.forEach((error: any) => {
+          toast({
+            variant: "destructive",
+            title: "Calculation Error",
+            description: `Failed for ligand ${error.ligand_id}: ${error.error}`,
+          });
+        });
+      }
     },
     onError: (error: Error) => {
       toast({
