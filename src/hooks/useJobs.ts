@@ -1,5 +1,4 @@
 
-// useJobs.ts
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
@@ -21,6 +20,9 @@ export interface Job {
   created_by: string;
   created_at: string;
   updated_at: string;
+  protein_id?: string;
+  ligand_id?: string;
+  docking_settings?: any;
 }
 
 export const useJobs = () => {
