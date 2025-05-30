@@ -1,3 +1,4 @@
+
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 interface RequestOptions extends RequestInit {
@@ -153,6 +154,37 @@ class ApiClient {
     return this.request<Blob>(`/ligands/files/${filename}`, {
       method: 'GET',
       responseType: 'blob',
+    });
+  }
+
+  // Job methods (placeholder implementations)
+  async getJobs() {
+    return this.request<any[]>('/jobs');
+  }
+
+  async createJob(data: any) {
+    return this.request<any>('/jobs', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async updateJobProgress(id: string, progress: number) {
+    return this.request<any>(`/jobs/${id}/progress`, {
+      method: 'PUT',
+      body: JSON.stringify({ progress }),
+    });
+  }
+
+  // Organization methods (placeholder implementations)
+  async getOrganizations() {
+    return this.request<any[]>('/organizations');
+  }
+
+  async createOrganization(data: any) {
+    return this.request<any>('/organizations', {
+      method: 'POST',
+      body: JSON.stringify(data),
     });
   }
 }

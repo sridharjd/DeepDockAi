@@ -1,6 +1,6 @@
+
 import React, { useState, useEffect } from 'react';
-import io from 'socket.io-client';
-import type { Socket } from 'socket.io-client';
+import { io, Socket } from 'socket.io-client';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -30,7 +30,7 @@ const LigandWorkflow = () => {
     tpsa: { max: 200 },
     lipinski_compliant: true,
   });
-  const [socket, setSocket] = useState<ReturnType<typeof io> | null>(null);
+  const [socket, setSocket] = useState<Socket | null>(null);
   const [preparationSettings, setPreparationSettings] = useState({
     remove_water: true,
     add_hydrogens: true,
@@ -82,7 +82,6 @@ const LigandWorkflow = () => {
   }, [user?.id, toast]);
 
   const handleFileUpload = (file: File) => {
-    // Handle file upload logic
     console.log('File uploaded:', file.name);
   };
 
@@ -199,13 +198,17 @@ const LigandWorkflow = () => {
     return true;
   });
 
+  // Get ligands ready for docking (completed preparation)
+  const readyLigands = ligands.filter(ligand => ligand.preparation_status === 'completed');
+
   return (
     <div className="space-y-6">
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="grid w-full grid-cols-4">
-          <TabsTrigger value="upload">Upload Ligands</TabsTrigger>
-          <TabsTrigger value="library">Ligand Library</TabsTrigger>
-          <TabsTrigger value="preparation">Preparation</TabsTrigger>
+        <TabsList className="grid w-full grid-cols-5">
+          <TabsTrigger value="upload">Get Ligands</TabsTrigger>
+          <TabsTrigger value="library">Library</TabsTrigger>
+          <TabsTrigger value="preparation">Prepare</TabsTrigger>
+          <TabsTrigger value="staging">Ready for Docking</TabsTrigger>
           <TabsTrigger value="visualization">Visualization</TabsTrigger>
         </TabsList>
 
@@ -214,7 +217,7 @@ const LigandWorkflow = () => {
             <CardHeader>
               <CardTitle className="flex items-center space-x-2">
                 <Database className="h-5 w-5" />
-                <span>Add Ligands</span>
+                <span>Get Ligands</span>
               </CardTitle>
               <CardDescription>
                 Upload ligand files, fetch from PubChem, or input SMILES strings
@@ -222,7 +225,7 @@ const LigandWorkflow = () => {
             </CardHeader>
             <CardContent className="space-y-6">
               <div className="space-y-4">
-                <Label>Upload Method</Label>
+                <Label>Input Method</Label>
                 <div className="flex space-x-4">
                   <Button
                     variant={uploadMethod === 'file' ? 'default' : 'outline'}
@@ -357,7 +360,7 @@ const LigandWorkflow = () => {
                 <div className="text-center py-8">
                   <Atom className="h-12 w-12 text-gray-400 mx-auto mb-4" />
                   <p className="text-lg text-gray-600">No ligands uploaded yet</p>
-                  <p className="text-sm text-gray-500">Start by uploading ligands in the Upload tab</p>
+                  <p className="text-sm text-gray-500">Start by adding ligands in the Get Ligands tab</p>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -579,6 +582,83 @@ const LigandWorkflow = () => {
           </Card>
         </TabsContent>
 
+        <TabsContent value="staging" className="space-y-6">
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
+            <CardHeader>
+              <CardTitle className="flex items-center space-x-2">
+                <CheckCircle className="h-5 w-5 text-green-600" />
+                <span>Ready for Docking</span>
+              </CardTitle>
+              <CardDescription>
+                Prepared ligands ready for molecular docking
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {readyLigands.length === 0 ? (
+                <div className="text-center py-8">
+                  <Clock className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+                  <p className="text-lg text-gray-600">No ligands ready for docking</p>
+                  <p className="text-sm text-gray-500">
+                    Process ligands in the Prepare tab to make them available for docking
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm text-gray-600">
+                      {readyLigands.length} ligand{readyLigands.length !== 1 ? 's' : ''} ready for docking
+                    </p>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    {readyLigands.map((ligand) => (
+                      <Card key={ligand.id} className="border-green-200">
+                        <CardHeader className="pb-2">
+                          <div className="flex items-start justify-between">
+                            <CardTitle className="text-sm">{ligand.name}</CardTitle>
+                            <Badge className="bg-green-100 text-green-700">
+                              <CheckCircle className="h-3 w-3 mr-1" />
+                              Ready
+                            </Badge>
+                          </div>
+                        </CardHeader>
+                        <CardContent className="space-y-2">
+                          <div className="text-xs space-y-1">
+                            {ligand.molecular_weight !== null && ligand.molecular_weight !== undefined && !isNaN(Number(ligand.molecular_weight)) && (
+                              <p>MW: {Number(ligand.molecular_weight).toFixed(2)} Da</p>
+                            )}
+                            {ligand.logp !== null && ligand.logp !== undefined && !isNaN(Number(ligand.logp)) && (
+                              <p>LogP: {Number(ligand.logp).toFixed(2)}</p>
+                            )}
+                            {ligand.hbd !== null && ligand.hba !== null && (
+                              <p>H-bonds: {ligand.hbd}/{ligand.hba}</p>
+                            )}
+                          </div>
+                          <div className="flex space-x-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setSelectedLigandForVisualization(ligand)}
+                            >
+                              <Eye className="h-3 w-3" />
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                            >
+                              <Download className="h-3 w-3" />
+                            </Button>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
         <TabsContent value="visualization" className="space-y-6">
           <Card className="border-0 bg-white/60 backdrop-blur-sm">
             <CardHeader>
@@ -592,7 +672,6 @@ const LigandWorkflow = () => {
                 <LigandVisualization
                   ligandId={selectedLigandForVisualization.id}
                   smilesString={selectedLigandForVisualization.smiles_string}
-                  name={selectedLigandForVisualization.name}
                 />
               ) : (
                 <div className="text-center py-8">
