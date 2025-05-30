@@ -1,4 +1,3 @@
-
 import React, { useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -10,6 +9,7 @@ interface LigandVisualizationProps {
   molecularFormula?: string;
   structureFilePath?: string;
   className?: string;
+  name?: string;
 }
 
 const LigandVisualization: React.FC<LigandVisualizationProps> = ({
@@ -17,7 +17,8 @@ const LigandVisualization: React.FC<LigandVisualizationProps> = ({
   smilesString,
   molecularFormula,
   structureFilePath,
-  className = ''
+  className = '',
+  name
 }) => {
   const viewerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);

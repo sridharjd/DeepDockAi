@@ -1,6 +1,5 @@
 
-rdkit-pypi==2022.9.5
-openbabel==3.1.1
-biopython==1.81
-numpy==1.24.3
-scipy==1.10.1
+rdkit
+biopython
+numpy
+scipy

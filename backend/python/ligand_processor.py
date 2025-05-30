@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 """
 Ligand processing module using RDKit and OpenBabel
@@ -195,23 +194,38 @@ def main():
     parser = argparse.ArgumentParser(description='Process ligands with RDKit and OpenBabel')
     parser.add_argument('--ligand', type=str, help='Ligand data as JSON string')
     parser.add_argument('--settings', type=str, help='Preparation settings as JSON string')
+    parser.add_argument('--test-rdkit', action='store_true', help='Test RDKit initialization')
     
     args = parser.parse_args()
     
+    if args.test_rdkit:
+        try:
+            # Test RDKit initialization
+            mol = Chem.MolFromSmiles('CC(=O)OC1=CC=CC=C1C(=O)O')  # Aspirin
+            if mol is None:
+                print("RDKit initialization failed: Could not create molecule")
+                sys.exit(1)
+            print("RDKit initialization successful")
+            print(f"RDKit version: {Chem.rdBase.rdkitVersion}")
+            sys.exit(0)
+        except Exception as e:
+            print(f"RDKit initialization failed: {str(e)}")
+            sys.exit(1)
+    
+    if not args.ligand or not args.settings:
+        parser.print_help()
+        sys.exit(1)
+    
     try:
-        ligand_data = json.loads(args.ligand) if args.ligand else {}
-        preparation_settings = json.loads(args.settings) if args.settings else {}
-        
-        result = process_ligand(ligand_data, preparation_settings)
+        ligand_data = json.loads(args.ligand)
+        settings = json.loads(args.settings)
+        result = process_ligand(ligand_data, settings)
         print(json.dumps(result))
-        
     except Exception as e:
-        error_result = {
+        print(json.dumps({
             'status': 'error',
-            'error': str(e),
-            'properties': {}
-        }
-        print(json.dumps(error_result))
+            'error': str(e)
+        }))
         sys.exit(1)
 
 if __name__ == '__main__':

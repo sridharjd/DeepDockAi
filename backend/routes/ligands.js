@@ -6,8 +6,57 @@ const path = require('path');
 const fs = require('fs').promises;
 const axios = require('axios');
 const { Worker } = require('worker_threads');
+const { spawn } = require('child_process');
 
 const router = express.Router();
+
+// Add Python configuration
+const PYTHON_PATH = process.env.PYTHON_PATH || 'python'; // Can be overridden by environment variable
+const PYTHON_SCRIPT_PATH = path.join(__dirname, '../python/ligand_processor.py');
+
+// Utility: Fetch compound data from PubChem
+async function fetchCompoundData(cids) {
+  try {
+    const promises = cids.map(async (cid) => {
+      try {
+        const response = await axios.get(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${cid}/JSON`, {
+          headers: {
+            'Accept': 'application/json'
+          }
+        });
+
+        if (!response.data || !response.data.PC_Compounds || !response.data.PC_Compounds[0]) {
+          throw new Error(`CID ${cid} not found in PubChem`);
+        }
+
+        const compound = response.data.PC_Compounds[0];
+        const props = compound.props || [];
+
+        // Extract properties
+        const smiles = props.find(p => p.urn.label === 'SMILES')?.value?.sval;
+        const iupacName = props.find(p => p.urn.label === 'IUPAC Name')?.value?.sval;
+        const molecularFormula = props.find(p => p.urn.label === 'Molecular Formula')?.value?.sval;
+
+        return {
+          cid: String(cid),
+          smiles,
+          iupac_name: iupacName,
+          molecular_formula: molecularFormula
+        };
+      } catch (error) {
+        if (error.response && error.response.status === 404) {
+          throw new Error(`CID ${cid} not found in PubChem`);
+        }
+        throw error;
+      }
+    });
+
+    return Promise.allSettled(promises);
+  } catch (error) {
+    console.error('Error fetching compound data:', error);
+    throw error;
+  }
+}
 
 // Utility: Concurrent task limiter
 const limitConcurrency = async (tasks, maxConcurrency) => {
@@ -33,76 +82,117 @@ const limitConcurrency = async (tasks, maxConcurrency) => {
 
 // Export as a factory function
 module.exports = () => {
-  // Utility: Delay function for rate limiting
-  const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+  const router = express.Router();
 
-  // Fetch compound data from PubChem for multiple CIDs
-  const fetchCompoundData = async (cids, maxRetries = 3, baseDelay = 1000, maxMW = 1000) => {
-    const baseUrl = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug';
-    const tasks = cids.map(cid => async () => {
-      for (let attempt = 0; attempt < maxRetries; attempt++) {
-        try {
-          const response = await axios.get(
-            `${baseUrl}/compound/cid/${cid}/property/MolecularFormula,IUPACName,MolecularWeight,CanonicalSMILES,IsomericSMILES/JSON`,
-            {
-              timeout: 10000,
-              headers: {
-                'User-Agent': 'MolDockPro/1.0 (contact@example.com)',
-              },
-            }
-          );
+  // --- PUBLIC TEST ENDPOINTS FIRST ---
+  router.get('/test-python', (req, res) => {
+    try {
+      const { spawn } = require('child_process');
+      const pythonPath = process.env.PYTHON_PATH || 'python';
+      console.log('Using Python path:', pythonPath);
+      
+      const pythonProcess = spawn(pythonPath, ['-c', `
+import sys
+import os
+print("Python Version:", sys.version)
+print("Python Executable:", sys.executable)
+print("Python Path:", os.environ.get('PATH', ''))
+print("Current Working Directory:", os.getcwd())
+      `]);
+      
+      let output = '';
+      pythonProcess.stdout.on('data', (data) => {
+        output += data.toString();
+      });
+      
+      pythonProcess.stderr.on('data', (data) => {
+        output += data.toString();
+      });
+      
+      pythonProcess.on('close', (code) => {
+        res.json({ 
+          pythonAvailable: code === 0,
+          output: output.trim(),
+          code,
+          path: pythonPath
+        });
+      });
+    } catch (error) {
+      res.status(500).json({ 
+        pythonAvailable: false, 
+        error: error.message,
+        path: process.env.PYTHON_PATH || 'python'
+      });
+    }
+  });
 
-          if (!response.data?.PropertyTable?.Properties?.length) {
-            throw new Error(`No properties found for CID ${cid}`);
-          }
+  router.get('/test-rdkit', (req, res) => {
+    try {
+      const { spawn } = require('child_process');
+      const pythonPath = process.env.PYTHON_PATH || 'python';
+      const pythonProcess = spawn(pythonPath, [
+        path.join(__dirname, '../python/ligand_processor.py'),
+        '--test-rdkit'
+      ]);
+      
+      let output = '';
+      pythonProcess.stdout.on('data', (data) => {
+        output += data.toString();
+      });
+      
+      pythonProcess.stderr.on('data', (data) => {
+        output += data.toString();
+      });
+      
+      pythonProcess.on('close', (code) => {
+        res.json({ 
+          rdkitAvailable: code === 0,
+          output: output.trim(),
+          code 
+        });
+      });
+    } catch (error) {
+      res.status(500).json({ 
+        rdkitAvailable: false, 
+        error: error.message 
+      });
+    }
+  });
 
-          const property = response.data.PropertyTable.Properties[0];
-          const smiles = property.CanonicalSMILES || property.IsomericSMILES || '';
+  router.get('/test-openbabel', (req, res) => {
+    try {
+      const { spawn } = require('child_process');
+      const pythonPath = process.env.PYTHON_PATH || 'python';
+      const pythonProcess = spawn(pythonPath, ['-c', `
+from openbabel import openbabel
+print("OpenBabel version:", openbabel.OBReleaseVersion())
+      `]);
+      
+      let output = '';
+      pythonProcess.stdout.on('data', (data) => {
+        output += data.toString();
+      });
+      
+      pythonProcess.stderr.on('data', (data) => {
+        output += data.toString();
+      });
+      
+      pythonProcess.on('close', (code) => {
+        res.json({ 
+          openbabelAvailable: code === 0,
+          output: output.trim(),
+          code 
+        });
+      });
+    } catch (error) {
+      res.status(500).json({ 
+        openbabelAvailable: false, 
+        error: error.message 
+      });
+    }
+  });
 
-          if (!property.MolecularWeight) {
-            throw new Error(`Molecular weight missing for CID ${cid}`);
-          }
-          if (property.MolecularWeight > maxMW) {
-            throw new Error(
-              `Molecular weight ${property.MolecularWeight} exceeds maximum limit of ${maxMW}`
-            );
-          }
-
-          const compoundData = {
-            cid: String(property.CID),
-            iupac_name: property.IUPACName || 'N/A',
-            molecular_formula: property.MolecularFormula || 'N/A',
-            smiles: smiles,
-            fetched_at: new Date().toISOString(),
-          };
-
-          await delay(baseDelay);
-          return { status: 'fulfilled', value: compoundData };
-        } catch (error) {
-          if (error.response) {
-            if (error.response.status === 503) {
-              await delay(baseDelay * 4);
-              continue;
-            }
-            if (error.response.status === 404) {
-              return { status: 'rejected', reason: new Error(`CID ${cid} not found in PubChem`) };
-            }
-            if (error.response.status === 429) {
-              await delay(baseDelay * 6);
-              continue;
-            }
-          }
-          console.error(`Error fetching CID ${cid}:`, error.message);
-          return { status: 'rejected', reason: error };
-        }
-      }
-      return { status: 'rejected', reason: new Error(`Failed to fetch data for CID ${cid} after ${maxRetries} attempts`) };
-    });
-
-    return limitConcurrency(tasks, 5);
-  };
-
-  // Get all ligands for user
+  // --- PROTECTED ROUTES BELOW ---
   router.get('/', authenticateToken, async (req, res) => {
     try {
       const [ligands] = await pool.execute(
@@ -116,7 +206,6 @@ module.exports = () => {
     }
   });
 
-  // Get single ligand
   router.get('/:id', authenticateToken, async (req, res) => {
     try {
       const [ligands] = await pool.execute(
@@ -135,7 +224,6 @@ module.exports = () => {
     }
   });
 
-  // Download ligand file
   router.get('/files/:filename', authenticateToken, async (req, res) => {
     const { filename } = req.params;
     const filePath = path.join(__dirname, '../files', filename);
@@ -149,7 +237,6 @@ module.exports = () => {
     }
   });
 
-  // Create ligand
   router.post('/', authenticateToken, async (req, res) => {
     const {
       name,
@@ -209,7 +296,6 @@ module.exports = () => {
     }
   });
 
-  // Update ligand
   router.put('/:id', authenticateToken, async (req, res) => {
     const {
       name,
@@ -268,7 +354,6 @@ module.exports = () => {
     }
   });
 
-  // Delete ligand
   router.delete('/:id', authenticateToken, async (req, res) => {
     try {
       const [result] = await pool.execute(
@@ -287,7 +372,6 @@ module.exports = () => {
     }
   });
 
-  // Fetch ligand from PubChem by POST - Updated to use Python worker
   router.post('/fetch-pubchem', authenticateToken, async (req, res) => {
     const { cid, name } = req.body;
 
@@ -357,6 +441,7 @@ module.exports = () => {
 
       const properties = result.properties;
       const ligandData = {
+        id: ligand.id,
         name: name || actualCompoundData.iupac_name || `PubChem CID ${cid}`,
         pubchem_id: String(pubchemCid),
         smiles_string: smiles,
@@ -368,16 +453,49 @@ module.exports = () => {
         rotatable_bonds: properties.rotatable_bonds,
         tpsa: properties.tpsa,
         lipinski_compliant: properties.lipinski_compliant,
+        preparation_status: 'completed',
+        preparation_settings: { calculate_properties_only: true },
+        created_by: req.user.id,
+        created_at: new Date(),
+        updated_at: new Date()
       };
 
-      res.status(200).json(ligandData);
+      // Insert the ligand into the database
+      await pool.execute(
+        `INSERT INTO ligands (
+          id, name, pubchem_id, smiles_string, molecular_formula,
+          molecular_weight, logp, hbd, hba, rotatable_bonds, tpsa,
+          lipinski_compliant, preparation_status, preparation_settings,
+          created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          ligandData.id,
+          ligandData.name,
+          ligandData.pubchem_id,
+          ligandData.smiles_string,
+          ligandData.molecular_formula,
+          ligandData.molecular_weight,
+          ligandData.logp,
+          ligandData.hbd,
+          ligandData.hba,
+          ligandData.rotatable_bonds,
+          ligandData.tpsa,
+          ligandData.lipinski_compliant,
+          ligandData.preparation_status,
+          JSON.stringify(ligandData.preparation_settings),
+          ligandData.created_by,
+          ligandData.created_at,
+          ligandData.updated_at
+        ]
+      );
+
+      res.status(201).json(ligandData);
     } catch (error) {
       console.error('Fetch PubChem ligand error for CID', cid, ':', error.message, error.stack);
       res.status(500).json({ error: error.message || 'Failed to fetch from PubChem' });
     }
   });
 
-  // Process ligands with Python workers
   router.post('/process', authenticateToken, async (req, res) => {
     const { ligand_ids, filters, preparation_settings } = req.body;
     const io = req.app.get('io');
@@ -551,46 +669,6 @@ module.exports = () => {
     } catch (error) {
       console.error('Process ligands error:', error);
       res.status(500).json({ error: 'Internal server error' });
-    }
-  });
-
-  // Test Python integration endpoint
-  router.get('/test-python', (req, res) => {
-    try {
-      const { spawn } = require('child_process');
-      const pythonProcess = spawn('python3', ['--version']);
-      
-      let output = '';
-      pythonProcess.stdout.on('data', (data) => {
-        output += data.toString();
-      });
-      
-      pythonProcess.stderr.on('data', (data) => {
-        output += data.toString();
-      });
-      
-      pythonProcess.on('close', (code) => {
-        res.json({ 
-          pythonAvailable: code === 0,
-          version: output.trim(),
-          code 
-        });
-      });
-    } catch (error) {
-      res.status(500).json({ 
-        pythonAvailable: false, 
-        error: error.message 
-      });
-    }
-  });
-
-  // Test RDKit initialization
-  router.get('/test-rdkit', (req, res) => {
-    try {
-      // This route is intentionally left empty as RDKit is no longer directly used in this file
-      res.json({ rdkitUsed: false, message: 'RDKit is no longer directly used in this route.' });
-    } catch (error) {
-      res.status(500).json({ rdkitUsed: false, error: error.message });
     }
   });
 

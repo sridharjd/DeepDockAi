@@ -123,10 +123,7 @@ export const useFetchFromPubChem = () => {
   
   return useMutation<Ligand, Error, { cid: string; name?: string }>({
     mutationFn: ({ cid, name }) => {
-      return apiClient.request('/ligands/fetch-pubchem', {
-        method: 'POST',
-        body: JSON.stringify({ cid, name }),
-      });
+      return apiClient.fetchLigandFromPubChemPost({ cid, name });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ligands'] });

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Socket, io } from 'socket.io-client';
+import io from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -29,7 +30,7 @@ const LigandWorkflow = () => {
     tpsa: { max: 200 },
     lipinski_compliant: true,
   });
-  const [socket, setSocket] = useState<Socket | null>(null);
+  const [socket, setSocket] = useState<ReturnType<typeof io> | null>(null);
   const [preparationSettings, setPreparationSettings] = useState({
     remove_water: true,
     add_hydrogens: true,
@@ -55,8 +56,7 @@ const LigandWorkflow = () => {
 
   useEffect(() => {
     const newSocket = io(import.meta.env.VITE_API_URL || 'http://localhost:5000', {
-      transports: ['websocket'],
-      withCredentials: true,
+      transports: ['websocket']
     });
 
     newSocket.on('connect', () => {
@@ -97,14 +97,29 @@ const LigandWorkflow = () => {
     }
 
     try {
-      await fetchFromPubChemMutation.mutateAsync({
+      const result = await fetchFromPubChemMutation.mutateAsync({
         cid: pubchemCid,
         name: ligandName || undefined,
       });
+      
+      if (result && typeof result === 'object' && 'error' in result) {
+        throw new Error(result.error as string);
+      }
+      
       setPubchemCid('');
       setLigandName('');
+      
+      toast({
+        title: "Success",
+        description: "Ligand fetched from PubChem successfully",
+      });
     } catch (error) {
       console.error('PubChem fetch error:', error);
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: error instanceof Error ? error.message : "Failed to fetch ligand from PubChem",
+      });
     }
   };
 
@@ -166,14 +181,15 @@ const LigandWorkflow = () => {
   };
 
   const filteredLigands = ligands.filter(ligand => {
-    if (filters.molecular_weight && ligand.molecular_weight) {
-      if (ligand.molecular_weight < filters.molecular_weight.min || 
-          ligand.molecular_weight > filters.molecular_weight.max) {
+    if (filters.molecular_weight && ligand.molecular_weight !== null && ligand.molecular_weight !== undefined) {
+      const mw = Number(ligand.molecular_weight);
+      if (isNaN(mw) || mw < filters.molecular_weight.min || mw > filters.molecular_weight.max) {
         return false;
       }
     }
     if (filters.logp && ligand.logp !== null && ligand.logp !== undefined) {
-      if (ligand.logp < filters.logp.min || ligand.logp > filters.logp.max) {
+      const logp = Number(ligand.logp);
+      if (isNaN(logp) || logp < filters.logp.min || logp > filters.logp.max) {
         return false;
       }
     }
@@ -389,11 +405,11 @@ const LigandWorkflow = () => {
                         </CardHeader>
                         <CardContent className="space-y-2">
                           <div className="text-xs space-y-1">
-                            {ligand.molecular_weight && (
-                              <p>MW: {ligand.molecular_weight.toFixed(2)} Da</p>
+                            {ligand.molecular_weight !== null && ligand.molecular_weight !== undefined && !isNaN(Number(ligand.molecular_weight)) && (
+                              <p>MW: {Number(ligand.molecular_weight).toFixed(2)} Da</p>
                             )}
-                            {ligand.logp !== null && (
-                              <p>LogP: {ligand.logp.toFixed(2)}</p>
+                            {ligand.logp !== null && ligand.logp !== undefined && !isNaN(Number(ligand.logp)) && (
+                              <p>LogP: {Number(ligand.logp).toFixed(2)}</p>
                             )}
                             {ligand.hbd !== null && ligand.hba !== null && (
                               <p>H-bonds: {ligand.hbd}/{ligand.hba}</p>
