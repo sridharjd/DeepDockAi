@@ -1,6 +1,6 @@
-
 import React, { useState, useEffect } from 'react';
-import { io, Socket } from 'socket.io-client';
+import { io } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,7 +11,9 @@ import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Separator } from '@/components/ui/separator';
-import { AlertCircle, Upload, Settings, Play, Download, CheckCircle, XCircle, Clock, Loader2, Database, Atom, Eye } from 'lucide-react';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { AlertCircle, Upload, Settings, Play, Download, CheckCircle, XCircle, Clock, Loader2, Database, Atom, Eye, FileText } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLigands, useCreateLigand, useDeleteLigand, useFetchFromPubChem, useProcessLigands, Ligand } from '@/hooks/useLigands';
@@ -19,7 +21,7 @@ import FileUploader from '@/components/FileUploader';
 import LigandVisualization from '@/components/LigandVisualization';
 
 const LigandWorkflow = () => {
-  const [activeTab, setActiveTab] = useState('upload');
+  const [activeTab, setActiveTab] = useState('get');
   const [selectedLigands, setSelectedLigands] = useState<string[]>([]);
   const [filters, setFilters] = useState({
     molecular_weight: { min: 0, max: 1000 },
@@ -44,6 +46,8 @@ const LigandWorkflow = () => {
   const [pubchemCid, setPubchemCid] = useState('');
   const [ligandName, setLigandName] = useState('');
   const [smilesString, setSmilesString] = useState('');
+  const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [csvSmilesData, setCsvSmilesData] = useState<Array<{name: string, smiles: string}>>([]);
   const [selectedLigandForVisualization, setSelectedLigandForVisualization] = useState<Ligand | null>(null);
 
   const { data: ligands = [], isLoading } = useLigands();
@@ -83,6 +87,49 @@ const LigandWorkflow = () => {
 
   const handleFileUpload = (file: File) => {
     console.log('File uploaded:', file.name);
+  };
+
+  const handleCsvUpload = (file: File) => {
+    setCsvFile(file);
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const text = e.target?.result as string;
+      const lines = text.split('\n');
+      const data: Array<{name: string, smiles: string}> = [];
+      
+      // Skip header line and process CSV
+      for (let i = 1; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (line) {
+          const [name, smiles] = line.split(',');
+          if (name && smiles) {
+            data.push({ name: name.trim(), smiles: smiles.trim() });
+          }
+        }
+      }
+      setCsvSmilesData(data);
+      toast({
+        title: "CSV Loaded",
+        description: `Found ${data.length} SMILES entries`,
+      });
+    };
+    reader.readAsText(file);
+  };
+
+  const downloadSampleCsv = () => {
+    const sampleData = `name,smiles
+Aspirin,CC(=O)OC1=CC=CC=C1C(=O)O
+Caffeine,CN1C=NC2=C1C(=O)N(C(=O)N2C)C
+Ibuprofen,CC(C)CC1=CC=C(C=C1)C(C)C(=O)O
+Paracetamol,CC(=O)NC1=CC=C(C=C1)O`;
+    
+    const blob = new Blob([sampleData], { type: 'text/csv' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'sample_smiles.csv';
+    a.click();
+    window.URL.revokeObjectURL(url);
   };
 
   const handleCreateFromPubChem = async () => {
@@ -146,6 +193,36 @@ const LigandWorkflow = () => {
     }
   };
 
+  const handleCreateFromCsv = async () => {
+    if (csvSmilesData.length === 0) {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Please upload a CSV file with SMILES data",
+      });
+      return;
+    }
+
+    try {
+      for (const item of csvSmilesData) {
+        await createLigandMutation.mutateAsync({
+          name: item.name,
+          smiles_string: item.smiles,
+          preparation_status: 'pending',
+          preparation_settings: {},
+        });
+      }
+      setCsvSmilesData([]);
+      setCsvFile(null);
+      toast({
+        title: "Success",
+        description: `Created ${csvSmilesData.length} ligands from CSV`,
+      });
+    } catch (error) {
+      console.error('CSV creation error:', error);
+    }
+  };
+
   const handleDeleteLigand = async (ligandId: string) => {
     try {
       await deleteLigandMutation.mutateAsync(ligandId);
@@ -204,15 +281,14 @@ const LigandWorkflow = () => {
   return (
     <div className="space-y-6">
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="grid w-full grid-cols-5">
-          <TabsTrigger value="upload">Get Ligands</TabsTrigger>
+        <TabsList className="grid w-full grid-cols-4">
+          <TabsTrigger value="get">Get Ligands</TabsTrigger>
           <TabsTrigger value="library">Library</TabsTrigger>
           <TabsTrigger value="preparation">Prepare</TabsTrigger>
-          <TabsTrigger value="staging">Ready for Docking</TabsTrigger>
-          <TabsTrigger value="visualization">Visualization</TabsTrigger>
+          <TabsTrigger value="ready">Ready for Docking</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="upload" className="space-y-6">
+        <TabsContent value="get" className="space-y-6">
           <Card className="border-0 bg-white/60 backdrop-blur-sm">
             <CardHeader>
               <CardTitle className="flex items-center space-x-2">
@@ -220,7 +296,7 @@ const LigandWorkflow = () => {
                 <span>Get Ligands</span>
               </CardTitle>
               <CardDescription>
-                Upload ligand files, fetch from PubChem, or input SMILES strings
+                Upload ligand files, fetch from PubChem, input SMILES strings, or upload CSV with SMILES
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
@@ -247,6 +323,13 @@ const LigandWorkflow = () => {
                     size="sm"
                   >
                     SMILES
+                  </Button>
+                  <Button
+                    variant={uploadMethod === 'csv' ? 'default' : 'outline'}
+                    onClick={() => setUploadMethod('csv')}
+                    size="sm"
+                  >
+                    CSV SMILES
                   </Button>
                 </div>
               </div>
@@ -339,6 +422,65 @@ const LigandWorkflow = () => {
                   </Button>
                 </div>
               )}
+
+              {uploadMethod === 'csv' && (
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <Label>CSV File with SMILES</Label>
+                    <p className="text-sm text-gray-600">
+                      Upload a CSV file with columns: name, smiles
+                    </p>
+                    <div className="flex space-x-2">
+                      <Button
+                        variant="outline"
+                        onClick={downloadSampleCsv}
+                        size="sm"
+                      >
+                        <FileText className="h-4 w-4 mr-2" />
+                        Download Sample CSV
+                      </Button>
+                    </div>
+                    <FileUploader
+                      acceptedTypes=".csv"
+                      title="Upload CSV File"
+                      description="CSV file with name,smiles columns"
+                      onFileUpload={handleCsvUpload}
+                    />
+                  </div>
+                  
+                  {csvSmilesData.length > 0 && (
+                    <div className="space-y-2">
+                      <Label>Preview ({csvSmilesData.length} entries)</Label>
+                      <div className="max-h-40 overflow-y-auto border rounded p-2 bg-white/80">
+                        {csvSmilesData.slice(0, 5).map((item, index) => (
+                          <div key={index} className="text-sm py-1">
+                            {item.name}: {item.smiles.substring(0, 50)}...
+                          </div>
+                        ))}
+                        {csvSmilesData.length > 5 && (
+                          <div className="text-sm text-gray-500">
+                            ... and {csvSmilesData.length - 5} more
+                          </div>
+                        )}
+                      </div>
+                      <Button
+                        onClick={handleCreateFromCsv}
+                        disabled={createLigandMutation.isPending}
+                        className="w-full bg-blue-600 hover:bg-blue-700"
+                      >
+                        {createLigandMutation.isPending ? (
+                          <>
+                            <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                            Creating...
+                          </>
+                        ) : (
+                          `Create ${csvSmilesData.length} Ligands from CSV`
+                        )}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -419,13 +561,22 @@ const LigandWorkflow = () => {
                             )}
                           </div>
                           <div className="flex space-x-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setSelectedLigandForVisualization(ligand)}
-                            >
-                              <Eye className="h-3 w-3" />
-                            </Button>
+                            <Dialog>
+                              <DialogTrigger asChild>
+                                <Button variant="outline" size="sm">
+                                  <Eye className="h-3 w-3" />
+                                </Button>
+                              </DialogTrigger>
+                              <DialogContent className="max-w-4xl max-h-[80vh]">
+                                <DialogHeader>
+                                  <DialogTitle>{ligand.name} - 3D Structure</DialogTitle>
+                                </DialogHeader>
+                                <LigandVisualization
+                                  ligandId={ligand.id}
+                                  smilesString={ligand.smiles_string}
+                                />
+                              </DialogContent>
+                            </Dialog>
                             <Button
                               variant="destructive"
                               size="sm"
@@ -582,7 +733,7 @@ const LigandWorkflow = () => {
           </Card>
         </TabsContent>
 
-        <TabsContent value="staging" className="space-y-6">
+        <TabsContent value="ready" className="space-y-6">
           <Card className="border-0 bg-white/60 backdrop-blur-sm">
             <CardHeader>
               <CardTitle className="flex items-center space-x-2">
@@ -610,76 +761,69 @@ const LigandWorkflow = () => {
                     </p>
                   </div>
 
-                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                    {readyLigands.map((ligand) => (
-                      <Card key={ligand.id} className="border-green-200">
-                        <CardHeader className="pb-2">
-                          <div className="flex items-start justify-between">
-                            <CardTitle className="text-sm">{ligand.name}</CardTitle>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Name</TableHead>
+                        <TableHead>MW (Da)</TableHead>
+                        <TableHead>LogP</TableHead>
+                        <TableHead>H-bonds</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead>Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {readyLigands.map((ligand) => (
+                        <TableRow key={ligand.id}>
+                          <TableCell className="font-medium">{ligand.name}</TableCell>
+                          <TableCell>
+                            {ligand.molecular_weight !== null && ligand.molecular_weight !== undefined && !isNaN(Number(ligand.molecular_weight))
+                              ? Number(ligand.molecular_weight).toFixed(2)
+                              : 'N/A'}
+                          </TableCell>
+                          <TableCell>
+                            {ligand.logp !== null && ligand.logp !== undefined && !isNaN(Number(ligand.logp))
+                              ? Number(ligand.logp).toFixed(2)
+                              : 'N/A'}
+                          </TableCell>
+                          <TableCell>
+                            {ligand.hbd !== null && ligand.hba !== null
+                              ? `${ligand.hbd}/${ligand.hba}`
+                              : 'N/A'}
+                          </TableCell>
+                          <TableCell>
                             <Badge className="bg-green-100 text-green-700">
                               <CheckCircle className="h-3 w-3 mr-1" />
                               Ready
                             </Badge>
-                          </div>
-                        </CardHeader>
-                        <CardContent className="space-y-2">
-                          <div className="text-xs space-y-1">
-                            {ligand.molecular_weight !== null && ligand.molecular_weight !== undefined && !isNaN(Number(ligand.molecular_weight)) && (
-                              <p>MW: {Number(ligand.molecular_weight).toFixed(2)} Da</p>
-                            )}
-                            {ligand.logp !== null && ligand.logp !== undefined && !isNaN(Number(ligand.logp)) && (
-                              <p>LogP: {Number(ligand.logp).toFixed(2)}</p>
-                            )}
-                            {ligand.hbd !== null && ligand.hba !== null && (
-                              <p>H-bonds: {ligand.hbd}/{ligand.hba}</p>
-                            )}
-                          </div>
-                          <div className="flex space-x-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setSelectedLigandForVisualization(ligand)}
-                            >
-                              <Eye className="h-3 w-3" />
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                            >
-                              <Download className="h-3 w-3" />
-                            </Button>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="visualization" className="space-y-6">
-          <Card className="border-0 bg-white/60 backdrop-blur-sm">
-            <CardHeader>
-              <CardTitle>3D Visualization</CardTitle>
-              <CardDescription>
-                View 3D structure of selected ligands
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {selectedLigandForVisualization ? (
-                <LigandVisualization
-                  ligandId={selectedLigandForVisualization.id}
-                  smilesString={selectedLigandForVisualization.smiles_string}
-                />
-              ) : (
-                <div className="text-center py-8">
-                  <Atom className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                  <p className="text-lg text-gray-600">No ligand selected</p>
-                  <p className="text-sm text-gray-500">
-                    Select a ligand from the Library tab to view its 3D structure
-                  </p>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex space-x-2">
+                              <Dialog>
+                                <DialogTrigger asChild>
+                                  <Button variant="outline" size="sm">
+                                    <Eye className="h-3 w-3" />
+                                  </Button>
+                                </DialogTrigger>
+                                <DialogContent className="max-w-4xl max-h-[80vh]">
+                                  <DialogHeader>
+                                    <DialogTitle>{ligand.name} - 3D Structure</DialogTitle>
+                                  </DialogHeader>
+                                  <LigandVisualization
+                                    ligandId={ligand.id}
+                                    smilesString={ligand.smiles_string}
+                                  />
+                                </DialogContent>
+                              </Dialog>
+                              <Button variant="outline" size="sm">
+                                <Download className="h-3 w-3" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
                 </div>
               )}
             </CardContent>

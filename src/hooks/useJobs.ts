@@ -1,4 +1,5 @@
 
+// useLigands.ts
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
@@ -7,21 +8,11 @@ import { useToast } from '@/hooks/use-toast';
 export interface Job {
   id: string;
   name: string;
-  description?: string;
-  job_type: 'docking' | 'screening' | 'optimization';
-  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  type: string;
+  status: string;
   progress: number;
-  protein_id?: string;
-  ligand_id?: string;
-  docking_settings: any;
-  result_file_path?: string;
-  result_file_url?: string;
-  binding_affinity?: number;
-  error_message?: string;
-  started_at?: string;
-  completed_at?: string;
+  details: any;
   created_by: string;
-  organization_id?: string;
   created_at: string;
   updated_at: string;
 }
@@ -42,7 +33,7 @@ export const useCreateJob = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: (job: Omit<Job, 'id' | 'created_by' | 'created_at' | 'updated_at' | 'status' | 'progress'>) => {
+    mutationFn: (job: Partial<Job>) => {
       if (!user) throw new Error('User not authenticated');
       return apiClient.createJob(job);
     },
@@ -53,7 +44,7 @@ export const useCreateJob = () => {
         description: "Job created successfully",
       });
     },
-    onError: (error) => {
+    onError: (error: Error) => {
       toast({
         variant: "destructive",
         title: "Error",
@@ -65,13 +56,21 @@ export const useCreateJob = () => {
 
 export const useUpdateJobProgress = () => {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   
   return useMutation({
-    mutationFn: ({ jobId, progress, status }: { jobId: string; progress: number; status?: string }) => {
-      return apiClient.updateJobProgress(jobId, progress, status);
+    mutationFn: ({ id, progress }: { id: string; progress: number }) => {
+      return apiClient.updateJobProgress(id, progress);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
+    },
+    onError: (error: Error) => {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: error.message || "Failed to update job progress",
+      });
     },
   });
 };

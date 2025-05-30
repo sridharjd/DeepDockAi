@@ -1,94 +1,73 @@
 
 import React, { useState, useEffect } from 'react';
-import { io, Socket } from 'socket.io-client';
+import { io } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Progress } from '@/components/ui/progress';
-import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
-import { AlertCircle, Upload, Settings, Play, Download, CheckCircle, XCircle, Clock, Loader2, Database } from 'lucide-react';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Upload, Database, Download, CheckCircle, XCircle, Clock, Loader2, Play, Eye, Atom } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/AuthContext';
-import { useProteins, useCreateProtein } from '@/hooks/useProteins';
-import { useQueryClient } from '@tanstack/react-query';
+import { useProteins, useCreateProtein, Protein } from '@/hooks/useProteins';
 import FileUploader from '@/components/FileUploader';
+import ProteinVisualization from '@/components/ProteinVisualization';
+import { apiClient } from '@/lib/api';
 
 interface ProteinPreparationWorkflowProps {
   organizationId?: string;
 }
 
 const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({ organizationId }) => {
-  const [activeTab, setActiveTab] = useState('upload');
-  const [uploadMethod, setUploadMethod] = useState('pdb_id');
-  const [pdbId, setPdbId] = useState('');
-  const [proteinName, setProteinName] = useState('');
-  const [proteinDescription, setProteinDescription] = useState('');
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [processing, setProcessing] = useState(false);
+  const [activeTab, setActiveTab] = useState('get');
   const [selectedProteins, setSelectedProteins] = useState<string[]>([]);
   const [socket, setSocket] = useState<Socket | null>(null);
-  const [jobStatus, setJobStatus] = useState<string | null>(null);
-
-  // Preparation settings
+  const [pdbId, setPdbId] = useState('');
+  const [proteinName, setProteinName] = useState('');
+  const [description, setDescription] = useState('');
+  const [uploadMethod, setUploadMethod] = useState('pdb');
+  const [selectedChains, setSelectedChains] = useState<string[]>([]);
+  const [processing, setProcessing] = useState(false);
   const [preparationSettings, setPreparationSettings] = useState({
     remove_water: true,
     add_hydrogens: true,
     assign_charges: true,
     remove_heteroatoms: false,
-    optimize_side_chains: false,
+    optimize_side_chains: true,
     ph: 7.4,
-    output_format: 'pdbqt'
+    output_format: 'pdbqt' as 'pdbqt' | 'pdb' | 'mol2',
   });
 
-  const { data: proteins = [], isLoading: isLoadingProteins } = useProteins();
-  const createProtein = useCreateProtein();
+  const { data: proteins = [], isLoading } = useProteins();
+  const createProteinMutation = useCreateProtein();
   const { toast } = useToast();
-  const queryClient = useQueryClient();
   const { user } = useAuth();
-
-  // Get proteins ready for docking (completed preparation)
-  const readyProteins = proteins.filter(protein => protein.preparation_status === 'completed');
-
-  const handlePdbFileUpload = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const content = e.target?.result as string;
-      setProteinName(file.name.replace('.pdb', ''));
-    };
-    reader.readAsText(file);
-  };
 
   useEffect(() => {
     const newSocket = io(import.meta.env.VITE_API_URL || 'http://localhost:5000', {
-      transports: ['websocket'],
-      withCredentials: true,
+      transports: ['websocket']
     });
 
     newSocket.on('connect', () => {
       console.log('Connected to WebSocket');
-    });
-
-    newSocket.on('disconnect', () => {
-      console.log('Disconnected from WebSocket');
-    });
-
-    newSocket.on('job_status', (data: any) => {
-      console.log('Job Status:', data);
-      setJobStatus(data.status);
+      if (user?.id) {
+        newSocket.emit('join', user.id);
+      }
     });
 
     newSocket.on('preparation-update', (data: any) => {
-      console.log('Preparation update:', data);
+      console.log('Protein preparation update:', data);
       toast({
         title: "Protein Update",
-        description: `Protein ${data.proteinId} is now ${data.status}`,
+        description: `Protein ${data.proteinId} preparation ${data.status}`,
       });
-      queryClient.invalidateQueries({ queryKey: ['proteins'] });
     });
 
     setSocket(newSocket);
@@ -96,56 +75,61 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
     return () => {
       newSocket.disconnect();
     };
-  }, [queryClient, toast]);
+  }, [user?.id, toast]);
 
   const handleCreateFromPdbId = async () => {
-    if (!pdbId || !proteinName) {
+    if (!pdbId) {
       toast({
-        variant: 'destructive',
-        title: 'Error',
-        description: 'Please provide both PDB ID and protein name.',
+        variant: "destructive",
+        title: "Error",
+        description: "Please enter a PDB ID",
       });
       return;
     }
 
-    setProcessing(true);
-
     try {
-      await createProtein.mutateAsync({
-        proteins: [{
-          name: proteinName,
-          pdb_id: pdbId.toUpperCase(),
-          description: proteinDescription,
-          preparation_settings: preparationSettings,
-        }]
+      const proteinData = {
+        name: proteinName || pdbId.toUpperCase(),
+        pdb_id: pdbId.toUpperCase(),
+        description: description || `Protein fetched from PDB: ${pdbId.toUpperCase()}`,
+        preparation_settings: preparationSettings,
+        selected_chains: selectedChains.length > 0 ? selectedChains : undefined,
+      };
+
+      await createProteinMutation.mutateAsync({
+        proteins: [proteinData]
       });
 
       setPdbId('');
       setProteinName('');
-      setProteinDescription('');
+      setDescription('');
+      setSelectedChains([]);
 
       toast({
-        title: 'Success',
-        description: 'Protein created from PDB ID successfully!',
+        title: "Success",
+        description: "Protein fetched from PDB successfully",
       });
-    } catch (error: any) {
-      console.error('Protein creation error:', error);
+    } catch (error) {
+      console.error('PDB fetch error:', error);
       toast({
-        variant: 'destructive',
-        title: 'Error',
-        description: error.message || 'Failed to create protein.',
+        variant: "destructive",
+        title: "Error",
+        description: error instanceof Error ? error.message : "Failed to fetch protein from PDB",
       });
-    } finally {
-      setProcessing(false);
     }
   };
 
-  const handleProcessSelected = async () => {
+  const handleFileUpload = (file: File) => {
+    console.log('Protein file uploaded:', file.name);
+    // TODO: Implement file upload logic
+  };
+
+  const handlePrepareSelected = async () => {
     if (selectedProteins.length === 0) {
       toast({
         variant: "destructive",
         title: "Error",
-        description: "Please select proteins to process",
+        description: "Please select proteins to prepare",
       });
       return;
     }
@@ -153,70 +137,81 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
     try {
       setProcessing(true);
       
-      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:5000/api'}/proteins/prepare`, {
+      const response = await apiClient.request('/proteins/prepare', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,
-        },
         body: JSON.stringify({
           protein_ids: selectedProteins,
           preparation_settings: preparationSettings,
         }),
       });
 
-      if (!response.ok) {
-        throw new Error('Failed to start protein preparation');
-      }
-
-      const result = await response.json();
-      
       toast({
-        title: "Processing Started",
-        description: `Started processing ${result.results.length} proteins`,
+        title: "Success",
+        description: `Preparation started for ${selectedProteins.length} protein(s)`,
       });
 
       setSelectedProteins([]);
-      queryClient.invalidateQueries({ queryKey: ['proteins'] });
-    } catch (error: any) {
-      console.error('Process proteins error:', error);
+    } catch (error) {
+      console.error('Prepare proteins error:', error);
       toast({
         variant: "destructive",
         title: "Error",
-        description: error.message || "Failed to process proteins",
+        description: error instanceof Error ? error.message : "Failed to prepare proteins",
       });
     } finally {
       setProcessing(false);
     }
   };
 
+  const handleDeleteProtein = async (proteinId: string) => {
+    try {
+      await apiClient.request(`/proteins/${proteinId}`, { method: 'DELETE' });
+      toast({
+        title: "Success",
+        description: "Protein deleted successfully",
+      });
+    } catch (error) {
+      console.error('Delete protein error:', error);
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: error instanceof Error ? error.message : "Failed to delete protein",
+      });
+    }
+  };
+
+  // Filter proteins by status
+  const pendingProteins = proteins.filter(protein => protein.preparation_status === 'pending');
+  const readyProteins = proteins.filter(protein => protein.preparation_status === 'completed');
+
   return (
     <div className="space-y-6">
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="grid w-full grid-cols-5">
-          <TabsTrigger value="upload">Get Proteins</TabsTrigger>
+        <TabsList className="grid w-full grid-cols-4">
+          <TabsTrigger value="get">Get Proteins</TabsTrigger>
           <TabsTrigger value="library">Library</TabsTrigger>
           <TabsTrigger value="preparation">Prepare</TabsTrigger>
-          <TabsTrigger value="staging">Ready for Docking</TabsTrigger>
-          <TabsTrigger value="results">Results</TabsTrigger>
+          <TabsTrigger value="ready">Ready for Docking</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="upload" className="space-y-6">
+        <TabsContent value="get" className="space-y-6">
           <Card className="border-0 bg-white/60 backdrop-blur-sm">
             <CardHeader>
               <CardTitle className="flex items-center space-x-2">
                 <Database className="h-5 w-5" />
                 <span>Get Proteins</span>
               </CardTitle>
-              <CardDescription>Fetch proteins from RCSB PDB or upload PDB files</CardDescription>
+              <CardDescription>
+                Fetch proteins from PDB database or upload protein files
+              </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
               <div className="space-y-4">
                 <Label>Input Method</Label>
                 <div className="flex space-x-4">
                   <Button
-                    variant={uploadMethod === 'pdb_id' ? 'default' : 'outline'}
-                    onClick={() => setUploadMethod('pdb_id')}
+                    variant={uploadMethod === 'pdb' ? 'default' : 'outline'}
+                    onClick={() => setUploadMethod('pdb')}
                     size="sm"
                   >
                     PDB ID
@@ -231,7 +226,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                 </div>
               </div>
 
-              {uploadMethod === 'pdb_id' && (
+              {uploadMethod === 'pdb' && (
                 <div className="space-y-4">
                   <div className="space-y-2">
                     <Label htmlFor="pdb-id">PDB ID</Label>
@@ -239,44 +234,42 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                       id="pdb-id"
                       placeholder="e.g., 1HTM"
                       value={pdbId}
-                      onChange={(e) => setPdbId(e.target.value)}
+                      onChange={(e) => setPdbId(e.target.value.toUpperCase())}
                       className="bg-white/80"
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="protein-name">Protein Name</Label>
+                    <Label htmlFor="protein-name">Protein Name (Optional)</Label>
                     <Input
-                      type="text"
                       id="protein-name"
-                      placeholder="Enter protein name"
+                      placeholder="Custom name for the protein"
                       value={proteinName}
                       onChange={(e) => setProteinName(e.target.value)}
                       className="bg-white/80"
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="protein-description">Description (Optional)</Label>
+                    <Label htmlFor="description">Description (Optional)</Label>
                     <Input
-                      type="text"
-                      id="protein-description"
-                      placeholder="Enter protein description"
-                      value={proteinDescription}
-                      onChange={(e) => setProteinDescription(e.target.value)}
+                      id="description"
+                      placeholder="Protein description"
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
                       className="bg-white/80"
                     />
                   </div>
                   <Button
-                    className="w-full bg-blue-600 hover:bg-blue-700"
                     onClick={handleCreateFromPdbId}
-                    disabled={processing}
+                    disabled={createProteinMutation.isPending}
+                    className="w-full bg-blue-600 hover:bg-blue-700"
                   >
-                    {processing ? (
+                    {createProteinMutation.isPending ? (
                       <>
                         <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                         Fetching...
                       </>
                     ) : (
-                      'Fetch from RCSB PDB'
+                      'Fetch from PDB'
                     )}
                   </Button>
                 </div>
@@ -285,27 +278,12 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
               {uploadMethod === 'file' && (
                 <div className="space-y-4">
                   <FileUploader
-                    acceptedTypes=".pdb"
-                    title="Upload PDB File"
-                    description="Drag and drop your PDB file here"
-                    onFileUpload={handlePdbFileUpload}
+                    acceptedTypes=".pdb,.pdbqt"
+                    title="Upload Protein File"
+                    description="Supported formats: .pdb, .pdbqt"
+                    onFileUpload={handleFileUpload}
                   />
-                  <div className="space-y-2">
-                    <Label htmlFor="protein-name-file">Protein Name</Label>
-                    <Input
-                      type="text"
-                      id="protein-name-file"
-                      placeholder="Enter protein name"
-                      value={proteinName}
-                      onChange={(e) => setProteinName(e.target.value)}
-                      className="bg-white/80"
-                    />
-                  </div>
                 </div>
-              )}
-
-              {uploadProgress > 0 && (
-                <Progress value={uploadProgress} className="mt-4" />
               )}
             </CardContent>
           </Card>
@@ -316,37 +294,24 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
             <CardHeader>
               <CardTitle>Protein Library</CardTitle>
               <CardDescription>
-                Manage your protein collection
+                Manage your proteins and select for preparation
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {isLoadingProteins ? (
+              {isLoading ? (
                 <div className="flex items-center justify-center py-8">
                   <Loader2 className="h-8 w-8 animate-spin" />
                 </div>
               ) : proteins.length === 0 ? (
                 <div className="text-center py-8">
-                  <Database className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-                  <p className="text-lg text-gray-600">No proteins uploaded yet</p>
+                  <Atom className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+                  <p className="text-lg text-gray-600">No proteins added yet</p>
                   <p className="text-sm text-gray-500">Start by adding proteins in the Get Proteins tab</p>
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm text-gray-600">
-                      {proteins.length} protein{proteins.length !== 1 ? 's' : ''} in library
-                    </p>
-                    <Button
-                      onClick={() => setSelectedProteins(proteins.filter(p => p.preparation_status === 'pending').map(p => p.id))}
-                      variant="outline"
-                      size="sm"
-                    >
-                      Select All Pending
-                    </Button>
-                  </div>
-
-                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                    {proteins.map((protein) => (
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {proteins.filter(protein => protein.preparation_status !== 'completed').map((protein) => (
                       <Card key={protein.id} className="relative">
                         <CardHeader className="pb-2">
                           <div className="flex items-start justify-between">
@@ -376,10 +341,31 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                         </CardHeader>
                         <CardContent className="space-y-2">
                           <div className="text-xs space-y-1">
-                            {protein.pdb_id && <p>PDB ID: {protein.pdb_id}</p>}
-                            {protein.resolution && <p>Resolution: {protein.resolution}Å</p>}
+                            <p>PDB: {protein.pdb_id || 'N/A'}</p>
+                            {protein.resolution && <p>Resolution: {protein.resolution} Å</p>}
                             {protein.method && <p>Method: {protein.method}</p>}
-                            {protein.chains && <p>Chains: {protein.chains}</p>}
+                          </div>
+                          <div className="flex space-x-2">
+                            <Dialog>
+                              <DialogTrigger asChild>
+                                <Button variant="outline" size="sm">
+                                  <Eye className="h-3 w-3" />
+                                </Button>
+                              </DialogTrigger>
+                              <DialogContent className="max-w-4xl max-h-[80vh]">
+                                <DialogHeader>
+                                  <DialogTitle>{protein.name} - 3D Structure</DialogTitle>
+                                </DialogHeader>
+                                <ProteinVisualization proteinId={protein.id} />
+                              </DialogContent>
+                            </Dialog>
+                            <Button
+                              variant="destructive"
+                              size="sm"
+                              onClick={() => handleDeleteProtein(protein.id)}
+                            >
+                              Delete
+                            </Button>
                           </div>
                         </CardContent>
                       </Card>
@@ -395,7 +381,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
           <Card className="border-0 bg-white/60 backdrop-blur-sm">
             <CardHeader>
               <CardTitle className="flex items-center space-x-2">
-                <Settings className="h-5 w-5" />
+                <Play className="h-5 w-5" />
                 <span>Protein Preparation</span>
               </CardTitle>
               <CardDescription>
@@ -409,33 +395,13 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                   <div className="space-y-3">
                     <div className="flex items-center space-x-2">
                       <Checkbox
-                        id="remove-water-protein"
+                        id="remove-water"
                         checked={preparationSettings.remove_water}
                         onCheckedChange={(checked) =>
                           setPreparationSettings(prev => ({ ...prev, remove_water: !!checked }))
                         }
                       />
-                      <Label htmlFor="remove-water-protein">Remove water molecules</Label>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                      <Checkbox
-                        id="add-hydrogens-protein"
-                        checked={preparationSettings.add_hydrogens}
-                        onCheckedChange={(checked) =>
-                          setPreparationSettings(prev => ({ ...prev, add_hydrogens: !!checked }))
-                        }
-                      />
-                      <Label htmlFor="add-hydrogens-protein">Add hydrogens</Label>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                      <Checkbox
-                        id="assign-charges-protein"
-                        checked={preparationSettings.assign_charges}
-                        onCheckedChange={(checked) =>
-                          setPreparationSettings(prev => ({ ...prev, assign_charges: !!checked }))
-                        }
-                      />
-                      <Label htmlFor="assign-charges-protein">Assign partial charges</Label>
+                      <Label htmlFor="remove-water">Remove water molecules</Label>
                     </div>
                     <div className="flex items-center space-x-2">
                       <Checkbox
@@ -447,12 +413,32 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                       />
                       <Label htmlFor="remove-heteroatoms">Remove heteroatoms</Label>
                     </div>
+                    <div className="flex items-center space-x-2">
+                      <Checkbox
+                        id="add-hydrogens"
+                        checked={preparationSettings.add_hydrogens}
+                        onCheckedChange={(checked) =>
+                          setPreparationSettings(prev => ({ ...prev, add_hydrogens: !!checked }))
+                        }
+                      />
+                      <Label htmlFor="add-hydrogens">Add hydrogens</Label>
+                    </div>
                   </div>
                 </div>
 
                 <div className="space-y-4">
                   <h3 className="text-lg font-semibold">Advanced Settings</h3>
                   <div className="space-y-3">
+                    <div className="flex items-center space-x-2">
+                      <Checkbox
+                        id="assign-charges"
+                        checked={preparationSettings.assign_charges}
+                        onCheckedChange={(checked) =>
+                          setPreparationSettings(prev => ({ ...prev, assign_charges: !!checked }))
+                        }
+                      />
+                      <Label htmlFor="assign-charges">Assign partial charges</Label>
+                    </div>
                     <div className="flex items-center space-x-2">
                       <Checkbox
                         id="optimize-side-chains"
@@ -464,9 +450,9 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                       <Label htmlFor="optimize-side-chains">Optimize side chains</Label>
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="ph-value-protein">pH Value</Label>
+                      <Label htmlFor="ph-value">pH Value</Label>
                       <Input
-                        id="ph-value-protein"
+                        id="ph-value"
                         type="number"
                         step="0.1"
                         min="0"
@@ -482,7 +468,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                       <Label>Output Format</Label>
                       <Select
                         value={preparationSettings.output_format}
-                        onValueChange={(value) =>
+                        onValueChange={(value: 'pdbqt' | 'pdb' | 'mol2') =>
                           setPreparationSettings(prev => ({ ...prev, output_format: value }))
                         }
                       >
@@ -512,7 +498,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
 
                 {selectedProteins.length > 0 ? (
                   <Button
-                    onClick={handleProcessSelected}
+                    onClick={handlePrepareSelected}
                     disabled={processing}
                     className="w-full bg-blue-600 hover:bg-blue-700"
                   >
@@ -524,13 +510,13 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                     ) : (
                       <>
                         <Play className="h-4 w-4 mr-2" />
-                        Process Selected Proteins
+                        Prepare Selected Proteins
                       </>
                     )}
                   </Button>
                 ) : (
                   <p className="text-center text-gray-500 py-4">
-                    No proteins selected. Go to the Library tab to select proteins for processing.
+                    No proteins selected. Go to the Library tab to select proteins for preparation.
                   </p>
                 )}
               </div>
@@ -538,7 +524,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
           </Card>
         </TabsContent>
 
-        <TabsContent value="staging" className="space-y-6">
+        <TabsContent value="ready" className="space-y-6">
           <Card className="border-0 bg-white/60 backdrop-blur-sm">
             <CardHeader>
               <CardTitle className="flex items-center space-x-2">
@@ -560,60 +546,52 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm text-gray-600">
-                      {readyProteins.length} protein{readyProteins.length !== 1 ? 's' : ''} ready for docking
-                    </p>
-                  </div>
-
-                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                    {readyProteins.map((protein) => (
-                      <Card key={protein.id} className="border-green-200">
-                        <CardHeader className="pb-2">
-                          <div className="flex items-start justify-between">
-                            <CardTitle className="text-sm">{protein.name}</CardTitle>
-                            <Badge className="bg-green-100 text-green-700">
-                              <CheckCircle className="h-3 w-3 mr-1" />
-                              Ready
-                            </Badge>
-                          </div>
-                        </CardHeader>
-                        <CardContent className="space-y-2">
-                          <div className="text-xs space-y-1">
-                            {protein.pdb_id && <p>PDB ID: {protein.pdb_id}</p>}
-                            {protein.resolution && <p>Resolution: {protein.resolution}Å</p>}
-                            {protein.method && <p>Method: {protein.method}</p>}
-                            {protein.chains && <p>Chains: {protein.chains}</p>}
-                          </div>
-                          <div className="flex space-x-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                            >
-                              <Download className="h-3 w-3" />
-                            </Button>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    ))}
-                  </div>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Name</TableHead>
+                        <TableHead>PDB ID</TableHead>
+                        <TableHead>Method</TableHead>
+                        <TableHead>Resolution</TableHead>
+                        <TableHead>Chains</TableHead>
+                        <TableHead>Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {readyProteins.map((protein) => (
+                        <TableRow key={protein.id}>
+                          <TableCell className="font-medium">{protein.name}</TableCell>
+                          <TableCell>{protein.pdb_id || 'N/A'}</TableCell>
+                          <TableCell>{protein.method || 'N/A'}</TableCell>
+                          <TableCell>
+                            {protein.resolution ? `${protein.resolution} Å` : 'N/A'}
+                          </TableCell>
+                          <TableCell>{protein.chains || 'N/A'}</TableCell>
+                          <TableCell>
+                            <div className="flex space-x-2">
+                              <Dialog>
+                                <DialogTrigger asChild>
+                                  <Button variant="outline" size="sm">
+                                    <Eye className="h-3 w-3" />
+                                  </Button>
+                                </DialogTrigger>
+                                <DialogContent className="max-w-4xl max-h-[80vh]">
+                                  <DialogHeader>
+                                    <DialogTitle>{protein.name} - 3D Structure</DialogTitle>
+                                  </DialogHeader>
+                                  <ProteinVisualization proteinId={protein.id} />
+                                </DialogContent>
+                              </Dialog>
+                              <Button variant="outline" size="sm">
+                                <Download className="h-3 w-3" />
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
                 </div>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="results" className="space-y-6">
-          <Card className="border-0 bg-white/60 backdrop-blur-sm">
-            <CardHeader>
-              <CardTitle>Processing Results</CardTitle>
-              <CardDescription>View preparation results and analysis</CardDescription>
-            </CardHeader>
-            <CardContent>
-              {jobStatus ? (
-                <p>Job Status: {jobStatus}</p>
-              ) : (
-                <p>Preparation results will be displayed here.</p>
               )}
             </CardContent>
           </Card>
