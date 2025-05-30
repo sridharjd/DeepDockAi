@@ -7,8 +7,13 @@ const fs = require('fs').promises;
 const axios = require('axios');
 const { Worker } = require('worker_threads');
 const { spawn } = require('child_process');
+const multer = require('multer');
+const xlsx = require('xlsx');
 
 const router = express.Router();
+
+// Configure multer for file uploads
+const upload = multer({ dest: 'uploads/' });
 
 // Add Python configuration
 const PYTHON_PATH = process.env.PYTHON_PATH || 'python'; // Can be overridden by environment variable
@@ -668,6 +673,156 @@ print("OpenBabel version:", openbabel.OBReleaseVersion())
       res.json({ results, errors });
     } catch (error) {
       console.error('Process ligands error:', error);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
+  // New endpoint for CSV/Excel upload with SMILES processing
+  router.post('/upload-smiles', authenticateToken, upload.single('file'), async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ error: 'No file uploaded' });
+      }
+
+      const filePath = req.file.path;
+      const fileExtension = path.extname(req.file.originalname).toLowerCase();
+      
+      let data = [];
+      
+      if (fileExtension === '.csv') {
+        // Parse CSV
+        const fileContent = await fs.readFile(filePath, 'utf8');
+        const lines = fileContent.split('\n');
+        
+        for (let i = 1; i < lines.length; i++) { // Skip header
+          const line = lines[i].trim();
+          if (line) {
+            const [name, smiles] = line.split(',');
+            if (name && smiles) {
+              data.push({ name: name.trim(), smiles: smiles.trim() });
+            }
+          }
+        }
+      } else if (['.xlsx', '.xls'].includes(fileExtension)) {
+        // Parse Excel
+        const workbook = xlsx.readFile(filePath);
+        const sheetName = workbook.SheetNames[0];
+        const worksheet = workbook.Sheets[sheetName];
+        const jsonData = xlsx.utils.sheet_to_json(worksheet);
+        
+        data = jsonData.map(row => ({
+          name: row.name || row.Name || '',
+          smiles: row.smiles || row.SMILES || row.Smiles || ''
+        })).filter(item => item.name && item.smiles);
+      }
+
+      // Clean up uploaded file
+      await fs.unlink(filePath);
+
+      if (data.length === 0) {
+        return res.status(400).json({ error: 'No valid SMILES data found in file' });
+      }
+
+      // Process each SMILES entry
+      const results = [];
+      const errors = [];
+
+      for (const item of data) {
+        try {
+          const ligandId = uuidv4();
+          const ligand = {
+            id: ligandId,
+            name: item.name,
+            smiles_string: item.smiles,
+            created_by: req.user.id,
+          };
+
+          // Calculate properties using Python worker
+          const workerPath = path.join(__dirname, '../workers/pythonLigandWorker.js');
+          const result = await new Promise((resolve, reject) => {
+            const worker = new Worker(workerPath, {
+              workerData: {
+                ligand,
+                preparation_settings: { calculate_properties_only: true }
+              }
+            });
+
+            worker.on('message', resolve);
+            worker.on('error', reject);
+            setTimeout(() => {
+              worker.terminate();
+              reject(new Error('Property calculation timeout'));
+            }, 30000);
+          });
+
+          if (result.status === 'success') {
+            const properties = result.properties;
+            const ligandData = {
+              id: ligand.id,
+              name: item.name,
+              pubchem_id: null,
+              smiles_string: item.smiles,
+              molecular_formula: 'N/A',
+              molecular_weight: properties.molecular_weight,
+              logp: properties.logP,
+              hbd: properties.hbd,
+              hba: properties.hba,
+              rotatable_bonds: properties.rotatable_bonds,
+              tpsa: properties.tpsa,
+              lipinski_compliant: properties.lipinski_compliant,
+              preparation_status: 'pending',
+              preparation_settings: { calculate_properties_only: true },
+              created_by: req.user.id,
+              created_at: new Date(),
+              updated_at: new Date()
+            };
+
+            // Insert the ligand into the database
+            await pool.execute(
+              `INSERT INTO ligands (
+                id, name, pubchem_id, smiles_string, molecular_formula,
+                molecular_weight, logp, hbd, hba, rotatable_bonds, tpsa,
+                lipinski_compliant, preparation_status, preparation_settings,
+                created_by, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              [
+                ligandData.id,
+                ligandData.name,
+                ligandData.pubchem_id,
+                ligandData.smiles_string,
+                ligandData.molecular_formula,
+                ligandData.molecular_weight,
+                ligandData.logp,
+                ligandData.hbd,
+                ligandData.hba,
+                ligandData.rotatable_bonds,
+                ligandData.tpsa,
+                ligandData.lipinski_compliant,
+                ligandData.preparation_status,
+                JSON.stringify(ligandData.preparation_settings),
+                ligandData.created_by,
+                ligandData.created_at,
+                ligandData.updated_at
+              ]
+            );
+
+            results.push(ligandData);
+          } else {
+            errors.push({ name: item.name, error: result.error || 'Property calculation failed' });
+          }
+        } catch (error) {
+          errors.push({ name: item.name, error: error.message });
+        }
+      }
+
+      res.json({
+        message: `Processed ${results.length} ligands successfully`,
+        results,
+        errors
+      });
+
+    } catch (error) {
+      console.error('Upload SMILES error:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
   });

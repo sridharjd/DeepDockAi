@@ -1,4 +1,3 @@
-
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 interface RequestOptions extends RequestInit {
@@ -185,6 +184,21 @@ class ApiClient {
     return this.request<any>('/organizations', {
       method: 'POST',
       body: JSON.stringify(data),
+    });
+  }
+
+  // Format conversion methods
+  async convertProteinFormat(id: string, format: string) {
+    return this.request<Blob>(`/proteins/${id}/convert/${format}`, {
+      method: 'GET',
+      responseType: 'blob',
+    });
+  }
+
+  async convertLigandFormat(id: string, format: string) {
+    return this.request<Blob>(`/ligands/${id}/convert/${format}`, {
+      method: 'GET',
+      responseType: 'blob',
     });
   }
 }
