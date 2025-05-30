@@ -1,0 +1,218 @@
+
+#!/usr/bin/env python3
+"""
+Ligand processing module using RDKit and OpenBabel
+Handles SMILES processing, property calculation, and molecular preparation
+"""
+
+import sys
+import json
+import os
+from rdkit import Chem
+from rdkit.Chem import Descriptors, Crippen, Lipinski, rdMolDescriptors
+from rdkit.Chem import AllChem
+import subprocess
+import tempfile
+import argparse
+
+def validate_smiles(smiles):
+    """Validate SMILES string using RDKit"""
+    try:
+        mol = Chem.MolFromSmiles(smiles)
+        return mol is not None
+    except:
+        return False
+
+def calculate_properties(smiles):
+    """Calculate molecular properties using RDKit"""
+    try:
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None:
+            raise ValueError("Invalid SMILES string")
+        
+        properties = {
+            'molecular_weight': Descriptors.MolWt(mol),
+            'logP': Crippen.MolLogP(mol),
+            'hbd': Lipinski.NumHDonors(mol),
+            'hba': Lipinski.NumHAcceptors(mol),
+            'rotatable_bonds': Descriptors.NumRotatableBonds(mol),
+            'tpsa': Descriptors.TPSA(mol),
+            'num_aromatic_rings': Descriptors.NumAromaticRings(mol),
+            'num_heavy_atoms': mol.GetNumHeavyAtoms(),
+            'formal_charge': Chem.rdmolops.GetFormalCharge(mol)
+        }
+        
+        # Check Lipinski's Rule of Five
+        properties['lipinski_compliant'] = (
+            properties['molecular_weight'] <= 500 and
+            properties['logP'] <= 5 and
+            properties['hbd'] <= 5 and
+            properties['hba'] <= 10
+        )
+        
+        return properties
+    except Exception as e:
+        raise Exception(f"Property calculation failed: {str(e)}")
+
+def generate_3d_conformer(smiles, output_file):
+    """Generate 3D conformer using RDKit"""
+    try:
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None:
+            raise ValueError("Invalid SMILES string")
+        
+        # Add hydrogens
+        mol = Chem.AddHs(mol)
+        
+        # Generate 3D coordinates
+        AllChem.EmbedMolecule(mol, randomSeed=42)
+        AllChem.MMFFOptimizeMolecule(mol)
+        
+        # Write to SDF file
+        writer = Chem.SDWriter(output_file)
+        writer.write(mol)
+        writer.close()
+        
+        return output_file
+    except Exception as e:
+        raise Exception(f"3D conformer generation failed: {str(e)}")
+
+def prepare_with_openbabel(input_file, output_file, settings):
+    """Prepare ligand using OpenBabel"""
+    try:
+        # Build OpenBabel command
+        cmd = ['obabel', input_file, '-O', output_file]
+        
+        if settings.get('remove_water', False):
+            cmd.extend(['--delete', 'water'])
+        
+        if settings.get('add_hydrogens', False):
+            cmd.append('-h')
+        
+        if settings.get('assign_charges', False):
+            cmd.extend(['--partialcharge', 'gasteiger'])
+            if settings.get('ph'):
+                cmd.extend(['-p', str(settings['ph'])])
+        
+        if settings.get('optimize_geometry', False):
+            cmd.extend(['--gen3d', '--ff', 'MMFF94'])
+        
+        # Set output format
+        output_format = settings.get('output_format', 'pdbqt').lower()
+        if output_format == 'pdbqt':
+            cmd.append('-f')
+        
+        # Execute command
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        
+        if result.returncode != 0:
+            raise Exception(f"OpenBabel failed: {result.stderr}")
+        
+        # Check if output file was created
+        if not os.path.exists(output_file) or os.path.getsize(output_file) == 0:
+            raise Exception("OpenBabel produced empty output")
+        
+        return {
+            'output_file': output_file,
+            'warnings': result.stderr if 'Warning' in result.stderr else '',
+            'stdout': result.stdout
+        }
+        
+    except subprocess.TimeoutExpired:
+        raise Exception("OpenBabel processing timeout")
+    except Exception as e:
+        raise Exception(f"OpenBabel preparation failed: {str(e)}")
+
+def process_ligand(ligand_data, preparation_settings):
+    """Main function to process a ligand"""
+    try:
+        smiles = ligand_data.get('smiles_string')
+        ligand_id = ligand_data.get('id')
+        ligand_name = ligand_data.get('name', f'ligand_{ligand_id}')
+        
+        if not smiles:
+            raise ValueError("No SMILES string provided")
+        
+        # Validate SMILES
+        if not validate_smiles(smiles):
+            raise ValueError("Invalid SMILES string")
+        
+        # Calculate properties
+        properties = calculate_properties(smiles)
+        
+        # If only calculating properties, return early
+        if preparation_settings.get('calculate_properties_only', False):
+            return {
+                'status': 'success',
+                'properties': properties,
+                'warnings': ''
+            }
+        
+        # Create temporary files
+        temp_dir = tempfile.mkdtemp()
+        sdf_file = os.path.join(temp_dir, f'{ligand_id}_input.sdf')
+        
+        # Generate 3D structure
+        generate_3d_conformer(smiles, sdf_file)
+        
+        # Prepare output file
+        output_format = preparation_settings.get('output_format', 'pdbqt').lower()
+        output_file = os.path.join(temp_dir, f'{ligand_id}_prepared.{output_format}')
+        
+        # Prepare with OpenBabel
+        prep_result = prepare_with_openbabel(sdf_file, output_file, preparation_settings)
+        
+        # Copy to final location
+        final_output_dir = os.path.join(os.path.dirname(__file__), '..', 'files')
+        os.makedirs(final_output_dir, exist_ok=True)
+        final_output_name = f'{ligand_id}_prepared.{output_format}'
+        final_output_path = os.path.join(final_output_dir, final_output_name)
+        
+        # Copy the prepared file
+        import shutil
+        shutil.copy2(output_file, final_output_path)
+        
+        # Clean up temporary files
+        import shutil
+        shutil.rmtree(temp_dir)
+        
+        return {
+            'status': 'success',
+            'outputFile': final_output_name,
+            'properties': properties,
+            'warnings': prep_result.get('warnings', '')
+        }
+        
+    except Exception as e:
+        return {
+            'status': 'error',
+            'error': str(e),
+            'properties': {}
+        }
+
+def main():
+    """Main entry point for command line usage"""
+    parser = argparse.ArgumentParser(description='Process ligands with RDKit and OpenBabel')
+    parser.add_argument('--ligand', type=str, help='Ligand data as JSON string')
+    parser.add_argument('--settings', type=str, help='Preparation settings as JSON string')
+    
+    args = parser.parse_args()
+    
+    try:
+        ligand_data = json.loads(args.ligand) if args.ligand else {}
+        preparation_settings = json.loads(args.settings) if args.settings else {}
+        
+        result = process_ligand(ligand_data, preparation_settings)
+        print(json.dumps(result))
+        
+    except Exception as e:
+        error_result = {
+            'status': 'error',
+            'error': str(e),
+            'properties': {}
+        }
+        print(json.dumps(error_result))
+        sys.exit(1)
+
+if __name__ == '__main__':
+    main()

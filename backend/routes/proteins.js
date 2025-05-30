@@ -44,46 +44,47 @@ module.exports = (io) => {
     }
   };
 
-  // Helper function to run Open Babel preparation in a worker thread
-  const runObabelPreparation = async (proteinId, inputFile, preparationSettings, userId, selectedChains) => {
-    console.log(`Starting Open Babel preparation for protein ${proteinId}`);
-    const outputFile = path.join(__dirname, '../prepared', `${proteinId}.pdbqt`);
+  // Helper function to run Python-based protein preparation
+  const runPythonPreparation = async (proteinData, preparationSettings, userId) => {
+    console.log(`Starting Python-based preparation for protein ${proteinData.id}`);
     
-    await fs.mkdir(path.dirname(outputFile), { recursive: true });
-
     return new Promise((resolve, reject) => {
-      io.to(userId).emit('preparation-update', { proteinId, status: 'processing', timestamp: new Date().toISOString() });
+      io.to(userId).emit('preparation-update', { 
+        proteinId: proteinData.id, 
+        status: 'processing', 
+        timestamp: new Date().toISOString() 
+      });
+      
       try {
-        const worker = new Worker(path.join(__dirname, '../workers/obabelWorker.js'), {
-          workerData: { inputFile, outputFile, preparationSettings, selectedChains },
+        const worker = new Worker(path.join(__dirname, '../workers/pythonProteinWorker.js'), {
+          workerData: { protein: proteinData, preparation_settings: preparationSettings },
         });
 
         worker.on('message', async (result) => {
           if (result.status === 'success') {
-            console.log(`Preparation completed for ${proteinId}: ${result.outputFile}`);
-            if (result.warnings) {
-              console.warn(`Open Babel warnings for ${proteinId}: ${result.warnings}`);
-            }
+            console.log(`Preparation completed for ${proteinData.id}: ${result.outputFile}`);
+            
             // Store preparation status updates in the database
             await pool.execute(
               'UPDATE proteins SET preparation_status_details = ? WHERE id = ?',
-              [JSON.stringify(result.statusUpdates), proteinId]
+              [JSON.stringify(result.analysis), proteinData.id]
             );
+            
             io.to(userId).emit('preparation-update', {
-              proteinId,
+              proteinId: proteinData.id,
               status: 'completed',
               outputFile: result.outputFile,
-              preparationStatus: result.statusUpdates,
+              analysis: result.analysis,
+              validation: result.validation,
               timestamp: new Date().toISOString()
             });
             resolve(result.outputFile);
           } else {
-            console.error(`Preparation failed for ${proteinId}: ${result.error}`);
+            console.error(`Preparation failed for ${proteinData.id}: ${result.error}`);
             io.to(userId).emit('preparation-update', {
-              proteinId,
+              proteinId: proteinData.id,
               status: 'failed',
               error: result.error,
-              preparationStatus: result.statusUpdates,
               timestamp: new Date().toISOString()
             });
             reject(new Error(result.error));
@@ -91,9 +92,9 @@ module.exports = (io) => {
         });
 
         worker.on('error', (err) => {
-          console.error(`Worker error for ${proteinId}: ${err.message}`);
+          console.error(`Worker error for ${proteinData.id}: ${err.message}`);
           io.to(userId).emit('preparation-update', {
-            proteinId,
+            proteinId: proteinData.id,
             status: 'failed',
             error: err.message,
             timestamp: new Date().toISOString()
@@ -106,7 +107,7 @@ module.exports = (io) => {
             const errMsg = `Worker stopped with exit code ${code}`;
             console.error(errMsg);
             io.to(userId).emit('preparation-update', {
-              proteinId,
+              proteinId: proteinData.id,
               status: 'failed',
               error: errMsg,
               timestamp: new Date().toISOString()
@@ -115,9 +116,9 @@ module.exports = (io) => {
           }
         });
       } catch (err) {
-        console.error(`Failed to start worker for ${proteinId}: ${err.message}`);
+        console.error(`Failed to start worker for ${proteinData.id}: ${err.message}`);
         io.to(userId).emit('preparation-update', {
-          proteinId,
+          proteinId: proteinData.id,
           status: 'failed',
           error: err.message,
           timestamp: new Date().toISOString()
@@ -218,7 +219,7 @@ module.exports = (io) => {
     res.status(207).json({ results, errors });
   });
 
-  // POST /api/proteins/prepare - Prepare multiple proteins
+  // POST /api/proteins/prepare - Prepare multiple proteins using Python
   router.post('/prepare', authenticateToken, async (req, res) => {
     const { protein_ids, preparation_settings } = req.body;
 
@@ -279,8 +280,13 @@ module.exports = (io) => {
           ['processing', id]
         );
 
-        const selectedChains = protein.selected_chains ? JSON.parse(protein.selected_chains) : null;
-        const outputPath = await runObabelPreparation(id, inputFile, preparation_settings, req.user.id, selectedChains);
+        // Prepare protein data for Python worker
+        const proteinData = {
+          ...protein,
+          selected_chains: protein.selected_chains ? JSON.parse(protein.selected_chains) : null
+        };
+
+        const outputPath = await runPythonPreparation(proteinData, preparation_settings, req.user.id);
 
         console.log(`Updating database with output: ${outputPath}`);
         await pool.execute(

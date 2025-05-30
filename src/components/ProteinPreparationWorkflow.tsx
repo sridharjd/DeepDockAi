@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { io, Socket } from 'socket.io-client';
+import { Socket, io } from 'socket.io-client';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -16,9 +16,6 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useProteins, useCreateProtein } from '@/hooks/useProteins';
 import { useQueryClient } from '@tanstack/react-query';
 import FileUploader from '@/components/FileUploader';
-import ProteinFilters from '@/components/ProteinFilters';
-import ProteinTable from '@/components/ProteinTable';
-import ProteinVisualization from '@/components/ProteinVisualization';
 
 interface ProteinPreparationWorkflowProps {
   organizationId?: string;
@@ -41,7 +38,6 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
 
   const { data: proteins, isLoading: isLoadingProteins } = useProteins();
   const createProtein = useCreateProtein();
-  // const updateProtein = useUpdateProtein();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { user } = useAuth();

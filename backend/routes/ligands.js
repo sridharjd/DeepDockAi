@@ -32,7 +32,7 @@ const limitConcurrency = async (tasks, maxConcurrency) => {
 };
 
 // Export as a factory function
-module.exports = (rdkit) => {
+module.exports = () => {
   // Utility: Delay function for rate limiting
   const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -100,44 +100,6 @@ module.exports = (rdkit) => {
     });
 
     return limitConcurrency(tasks, 5);
-  };
-
-  // Validate SMILES using RDKit
-  const validateSmiles = (smiles) => {
-    try {
-      const mol = rdkit.get_mol(smiles);
-      const isValid = mol.is_valid();
-      mol.delete();
-      return isValid;
-    } catch (error) {
-      console.error('SMILES validation error:', error.message);
-      return false;
-    }
-  };
-
-  // Calculate properties using RDKit
-  const calculatePropertiesWithRDKit = (smiles) => {
-    try {
-      const mol = rdkit.get_mol(smiles);
-      if (!mol.is_valid()) {
-        throw new Error('Invalid SMILES string');
-      }
-
-      const properties = {
-        molecular_weight: parseFloat(mol.get_mol_weight()) || null,
-        logP: parseFloat(mol.get_logp()) || null,
-        hbd: parseInt(mol.get_num_hbd()) || null,
-        hba: parseInt(mol.get_num_hba()) || null,
-        rotatable_bonds: parseInt(mol.get_num_rotatable_bonds()) || null,
-        tpsa: parseFloat(mol.get_tpsa()) || null
-      };
-
-      mol.delete();
-      return properties;
-    } catch (error) {
-      console.error('RDKit property calculation error:', error.message);
-      throw error;
-    }
   };
 
   // Get all ligands for user
@@ -325,79 +287,7 @@ module.exports = (rdkit) => {
     }
   });
 
-  // Fetch ligand from PubChem by CID (GET)
-  router.get('/fetchPubChem/:cid', authenticateToken, async (req, res) => {
-    const { cid } = req.params;
-    const name = req.headers['x-ligand-name'];
-
-    if (!cid || !/^\d+$/.test(cid)) {
-      return res.status(400).json({ error: 'Valid PubChem CID is required' });
-    }
-
-    try {
-      const [compoundData] = await fetchCompoundData([cid]);
-      if (compoundData.status === 'rejected') {
-        throw compoundData.reason;
-      }
-
-      const smiles = compoundData.value.smiles;
-      if (!validateSmiles(smiles)) {
-        throw new Error(`Invalid SMILES string from PubChem for CID ${cid}`);
-      }
-
-      const ligand = {
-        id: uuidv4(),
-        name: name || compoundData.value.iupac_name,
-        pubchem_id: compoundData.value.cid.toString(),
-        smiles_string: smiles,
-        created_by: req.user.id,
-      };
-
-      // Calculate properties using RDKit via the worker
-      const workerPath = path.join(__dirname, '../workers/ligandPreparationWorker.js');
-      const result = await new Promise((resolve, reject) => {
-        const worker = new Worker(workerPath, {
-          workerData: {
-            ligand,
-            preparation_settings: { calculate_properties_only: true },
-            rdkitModule: rdkit // Pass RDKit instance
-          }
-        });
-
-        worker.on('message', resolve);
-        worker.on('error', reject);
-        setTimeout(() => {
-          worker.terminate();
-          reject(new Error('Property calculation timeout'));
-        }, 30000);
-      });
-
-      if (result.status !== 'success') {
-        throw new Error(result.error || `Failed to calculate properties for CID ${cid}`);
-      }
-
-      const properties = result.properties;
-      const ligandData = {
-        name: name || compoundData.value.iupac_name,
-        pubchem_id: compoundData.value.cid.toString(),
-        smiles_string: smiles,
-        molecular_formula: compoundData.value.molecular_formula,
-        molecular_weight: properties.molecular_weight,
-        logp: properties.logP,
-        hbd: properties.hbd,
-        hba: properties.hba,
-        rotatable_bonds: properties.rotatable_bonds,
-        tpsa: properties.tpsa,
-      };
-
-      res.status(200).json(ligandData);
-    } catch (error) {
-      console.error('Fetch PubChem ligand error:', error);
-      res.status(500).json({ error: error.message || 'Failed to fetch from PubChem' });
-    }
-  });
-
-  // Fetch ligand from PubChem by POST
+  // Fetch ligand from PubChem by POST - Updated to use Python worker
   router.post('/fetch-pubchem', authenticateToken, async (req, res) => {
     const { cid, name } = req.body;
 
@@ -435,10 +325,6 @@ module.exports = (rdkit) => {
         });
       }
 
-      if (!validateSmiles(smiles)) {
-        return res.status(400).json({ error: `Invalid SMILES string from PubChem for CID ${cid}` });
-      }
-
       const ligand = {
         id: uuidv4(),
         name: name || actualCompoundData.iupac_name || `PubChem CID ${cid}`,
@@ -447,14 +333,13 @@ module.exports = (rdkit) => {
         created_by: req.user.id,
       };
 
-      // Calculate properties using RDKit via the worker
-      const workerPath = path.join(__dirname, '../workers/ligandPreparationWorker.js');
+      // Calculate properties using Python worker
+      const workerPath = path.join(__dirname, '../workers/pythonLigandWorker.js');
       const result = await new Promise((resolve, reject) => {
         const worker = new Worker(workerPath, {
           workerData: {
             ligand,
-            preparation_settings: { calculate_properties_only: true },
-            rdkitModule: rdkit
+            preparation_settings: { calculate_properties_only: true }
           }
         });
 
@@ -482,6 +367,7 @@ module.exports = (rdkit) => {
         hba: properties.hba,
         rotatable_bonds: properties.rotatable_bonds,
         tpsa: properties.tpsa,
+        lipinski_compliant: properties.lipinski_compliant,
       };
 
       res.status(200).json(ligandData);
@@ -491,7 +377,7 @@ module.exports = (rdkit) => {
     }
   });
 
-  // Process ligands with OpenBabel
+  // Process ligands with Python workers
   router.post('/process', authenticateToken, async (req, res) => {
     const { ligand_ids, filters, preparation_settings } = req.body;
     const io = req.app.get('io');
@@ -517,11 +403,6 @@ module.exports = (rdkit) => {
 
       const tasks = ligands.map(ligand => async () => {
         try {
-          // Validate SMILES
-          if (!ligand.smiles_string || !validateSmiles(ligand.smiles_string)) {
-            throw new Error('Invalid SMILES string for ligand');
-          }
-
           // Update status to processing
           await pool.execute(
             'UPDATE ligands SET preparation_status = ?, preparation_settings = ? WHERE id = ? AND created_by = ?',
@@ -533,14 +414,13 @@ module.exports = (rdkit) => {
             status: 'processing',
           });
 
-          // Use worker for ligand preparation and property calculation
-          const workerPath = path.join(__dirname, '../workers/ligandPreparationWorker.js');
+          // Use Python worker for ligand preparation and property calculation
+          const workerPath = path.join(__dirname, '../workers/pythonLigandWorker.js');
           const result = await new Promise((resolve, reject) => {
             const worker = new Worker(workerPath, {
               workerData: {
                 ligand,
-                preparation_settings: preparation_settings || {},
-                rdkitModule: rdkit
+                preparation_settings: preparation_settings || {}
               }
             });
 
@@ -554,15 +434,7 @@ module.exports = (rdkit) => {
 
           if (result.status === 'success') {
             const { outputFile, properties } = result;
-            const lipinskiCompliant = properties.molecular_weight !== null &&
-              properties.logP !== null &&
-              properties.hbd !== null &&
-              properties.hba !== null
-              ? properties.molecular_weight <= 500 &&
-                properties.logP <= 5 &&
-                properties.hbd <= 5 &&
-                properties.hba <= 10
-              : ligand.lipinski_compliant;
+            const lipinskiCompliant = properties.lipinski_compliant ?? ligand.lipinski_compliant;
 
             await pool.execute(
               `UPDATE ligands SET 
@@ -665,7 +537,7 @@ module.exports = (rdkit) => {
         }
       });
 
-      const processResults = await limitConcurrency(tasks, 5);
+      const processResults = await limitConcurrency(tasks, 3);
 
       processResults.forEach(result => {
         if (result.status === 'fulfilled') {
@@ -682,14 +554,43 @@ module.exports = (rdkit) => {
     }
   });
 
+  // Test Python integration endpoint
+  router.get('/test-python', (req, res) => {
+    try {
+      const { spawn } = require('child_process');
+      const pythonProcess = spawn('python3', ['--version']);
+      
+      let output = '';
+      pythonProcess.stdout.on('data', (data) => {
+        output += data.toString();
+      });
+      
+      pythonProcess.stderr.on('data', (data) => {
+        output += data.toString();
+      });
+      
+      pythonProcess.on('close', (code) => {
+        res.json({ 
+          pythonAvailable: code === 0,
+          version: output.trim(),
+          code 
+        });
+      });
+    } catch (error) {
+      res.status(500).json({ 
+        pythonAvailable: false, 
+        error: error.message 
+      });
+    }
+  });
+
+  // Test RDKit initialization
   router.get('/test-rdkit', (req, res) => {
     try {
-      const mol = rdkit.get_mol('c1ccccc1');
-      const isValid = mol.is_valid();
-      mol.delete();
-      res.json({ rdkitInitialized: true, isValid });
+      // This route is intentionally left empty as RDKit is no longer directly used in this file
+      res.json({ rdkitUsed: false, message: 'RDKit is no longer directly used in this route.' });
     } catch (error) {
-      res.status(500).json({ rdkitInitialized: false, error: error.message });
+      res.status(500).json({ rdkitUsed: false, error: error.message });
     }
   });
 
