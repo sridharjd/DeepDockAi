@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { io } from 'socket.io-client';
+import { io, Socket } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -42,7 +42,7 @@ const LigandWorkflow = () => {
     output_format: 'PDBQT',
   });
   const [processing, setProcessing] = useState(false);
-  const [uploadMethod, setUploadMethod] = useState('file');
+  const [uploadMethod, setUploadMethod] = useState('pubchem');
   const [pubchemCid, setPubchemCid] = useState('');
   const [ligandName, setLigandName] = useState('');
   const [smilesString, setSmilesString] = useState('');
@@ -296,20 +296,13 @@ Paracetamol,CC(=O)NC1=CC=C(C=C1)O`;
                 <span>Get Ligands</span>
               </CardTitle>
               <CardDescription>
-                Upload ligand files, fetch from PubChem, input SMILES strings, or upload CSV with SMILES
+                Fetch from PubChem, input SMILES strings, or upload CSV/Excel with SMILES
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
               <div className="space-y-4">
                 <Label>Input Method</Label>
                 <div className="flex space-x-4">
-                  <Button
-                    variant={uploadMethod === 'file' ? 'default' : 'outline'}
-                    onClick={() => setUploadMethod('file')}
-                    size="sm"
-                  >
-                    File Upload
-                  </Button>
                   <Button
                     variant={uploadMethod === 'pubchem' ? 'default' : 'outline'}
                     onClick={() => setUploadMethod('pubchem')}
@@ -329,21 +322,10 @@ Paracetamol,CC(=O)NC1=CC=C(C=C1)O`;
                     onClick={() => setUploadMethod('csv')}
                     size="sm"
                   >
-                    CSV SMILES
+                    CSV/Excel SMILES
                   </Button>
                 </div>
               </div>
-
-              {uploadMethod === 'file' && (
-                <div className="space-y-4">
-                  <FileUploader
-                    acceptedTypes=".mol,.sdf,.mol2,.pdb"
-                    title="Upload Ligand File"
-                    description="Supported formats: .mol, .sdf, .mol2, .pdb"
-                    onFileUpload={handleFileUpload}
-                  />
-                </div>
-              )}
 
               {uploadMethod === 'pubchem' && (
                 <div className="space-y-4">
@@ -426,9 +408,9 @@ Paracetamol,CC(=O)NC1=CC=C(C=C1)O`;
               {uploadMethod === 'csv' && (
                 <div className="space-y-4">
                   <div className="space-y-2">
-                    <Label>CSV File with SMILES</Label>
+                    <Label>CSV/Excel File with SMILES</Label>
                     <p className="text-sm text-gray-600">
-                      Upload a CSV file with columns: name, smiles
+                      Upload a CSV or Excel file with columns: name, smiles
                     </p>
                     <div className="flex space-x-2">
                       <Button
@@ -441,9 +423,9 @@ Paracetamol,CC(=O)NC1=CC=C(C=C1)O`;
                       </Button>
                     </div>
                     <FileUploader
-                      acceptedTypes=".csv"
-                      title="Upload CSV File"
-                      description="CSV file with name,smiles columns"
+                      acceptedTypes=".csv,.xlsx,.xls"
+                      title="Upload CSV/Excel File"
+                      description="CSV or Excel file with name,smiles columns"
                       onFileUpload={handleCsvUpload}
                     />
                   </div>

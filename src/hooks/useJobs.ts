@@ -1,5 +1,5 @@
 
-// useLigands.ts
+// useJobs.ts
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
@@ -12,6 +12,12 @@ export interface Job {
   status: string;
   progress: number;
   details: any;
+  description?: string;
+  job_type?: string;
+  binding_affinity?: number;
+  completed_at?: string;
+  error_message?: string;
+  result_file_url?: string;
   created_by: string;
   created_at: string;
   updated_at: string;

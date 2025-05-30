@@ -1,8 +1,7 @@
-
 import React, { useState, useEffect } from 'react';
-import { io } from 'socket.io-client';
-import type { Socket } from 'socket.io-client';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { io, Socket } from 'socket.io-client';
+import type { Socket as SocketType } from 'socket.io-client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -28,7 +27,7 @@ interface ProteinPreparationWorkflowProps {
 const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({ organizationId }) => {
   const [activeTab, setActiveTab] = useState('get');
   const [selectedProteins, setSelectedProteins] = useState<string[]>([]);
-  const [socket, setSocket] = useState<Socket | null>(null);
+  const [socket, setSocket] = useState<SocketType | null>(null);
   const [pdbId, setPdbId] = useState('');
   const [proteinName, setProteinName] = useState('');
   const [description, setDescription] = useState('');
