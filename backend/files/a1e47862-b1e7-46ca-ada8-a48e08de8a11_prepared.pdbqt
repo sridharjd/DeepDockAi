@@ -1,0 +1,36 @@
+REMARK  Name = 
+REMARK  6 active torsions:
+REMARK  status: ('A' for Active; 'I' for Inactive)
+REMARK    1  A    between atoms: CG2_1  and  CB_2
+REMARK    2  A    between atoms: CB_2  and  CA_3
+REMARK    3  A    between atoms: CB_2  and  OG1_8
+REMARK    4  A    between atoms: CA_3  and  C_4
+REMARK    5  A    between atoms: CA_3  and  N_7
+REMARK    6  A    between atoms: C_4  and  OXT_6
+REMARK                            x       y       z     vdW  Elec       q    Type
+REMARK                         _______ _______ _______ _____ _____    ______ ____
+ROOT
+ATOM      1  CA  THR A   1      -0.658  -0.114  -0.409  0.00  0.00    +0.189 C 
+ENDROOT
+BRANCH   1   2
+ATOM      2  N   THR A   1      -1.267  -1.293  -1.085  0.00  0.00    -0.316 NA
+ATOM      3  H1  THR A   1      -1.447  -2.003  -0.368  0.00  0.00    +0.119 HD
+ATOM      4  H2  THR A   1      -0.539  -1.710  -1.674  0.00  0.00    +0.119 HD
+ENDBRANCH   1   2
+BRANCH   1   6
+ATOM      5  CG2 THR A   1       1.580   0.874   0.342  0.00  0.00    +0.040 C 
+ATOM      6  CB  THR A   1       0.831  -0.377  -0.101  0.00  0.00    +0.139 C 
+BRANCH   6   7
+ATOM      7  OG1 THR A   1       1.478  -0.896  -1.276  0.00  0.00    -0.390 OA
+ATOM      8  HG1 THR A   1       1.418  -0.217  -1.971  0.00  0.00    +0.210 HD
+ENDBRANCH   6   7
+ENDBRANCH   1   6
+BRANCH   1   9
+ATOM      9  C   THR A   1      -1.415   0.181   0.882  0.00  0.00    +0.324 C 
+ATOM     10  O   THR A   1      -1.849  -0.643   1.674  0.00  0.00    -0.249 OA
+BRANCH   9  11
+ATOM     11  OXT THR A   1      -1.559   1.500   1.122  0.00  0.00    -0.479 OA
+ATOM     12  HXT THR A   1      -2.086   1.532   1.949  0.00  0.00    +0.295 HD
+ENDBRANCH   9  11
+ENDBRANCH   1   9
+TORSDOF 5
