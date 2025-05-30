@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { io, Socket } from 'socket.io-client';
+import { io, Socket } from 'socket.io-client'; // Corrected import
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Progress } from '@/components/ui/progress';
 import { Badge } from '@/components/ui/badge';
@@ -11,14 +12,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
-import { AlertCircle, Upload, Search, Beaker, Download, Trash2, Filter, CheckCircle, XCircle, Clock, Loader2 } from 'lucide-react';
+import { AlertCircle, Upload, Search, Beaker, Download, Trash2, Filter, CheckCircle, XCircle, Clock, Loader2, Eye, Play, Database, Atom } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/contexts/AuthContext';
-import { useLigands, useCreateLigand, useDeleteLigand, useFetchFromPubChem, useProcessLigands, useCalculateMolecularProperties } from '@/hooks/useLigands';
+import { useLigands, useCreateLigand, useDeleteLigand, useFetchFromPubChem, useProcessLigands } from '@/hooks/useLigands';
 import FileUploader from '@/components/FileUploader';
 import LigandTable from '@/components/LigandTable';
 import LigandVisualization from '@/components/LigandVisualization';
 import MolecularFilters from '@/components/MolecularFilters';
+import { Ligand } from '@/hooks/useLigands';
 
 const LigandWorkflow = () => {
   const { toast } = useToast();
@@ -26,7 +28,6 @@ const LigandWorkflow = () => {
   const createLigand = useCreateLigand();
   const fetchFromPubChem = useFetchFromPubChem();
   const processLigands = useProcessLigands();
-  const calculateProperties = useCalculateMolecularProperties();
   const deleteLigand = useDeleteLigand();
 
   // States
@@ -38,7 +39,7 @@ const LigandWorkflow = () => {
   const [selectedLigands, setSelectedLigands] = useState<string[]>([]);
   const [showFilters, setShowFilters] = useState(false);
   const [selectedLigandForView, setSelectedLigandForView] = useState<Ligand | null>(null);
-  const [socket, setSocket] = useState<Socket | null>(null);
+  const [socket, setSocket] = useState<Socket | null>(null); // Now correctly typed
 
   // Filter states
   const [filters, setFilters] = useState({
@@ -65,7 +66,7 @@ const LigandWorkflow = () => {
 
   // Socket.IO connection
   useEffect(() => {
-    const newSocket = socketIo(import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:5000');
+    const newSocket = io(import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:5000');
     setSocket(newSocket);
 
     newSocket.on('connect', () => {
@@ -215,42 +216,7 @@ const LigandWorkflow = () => {
     }
   };
 
-  // Calculate molecular properties
-  const handleCalculateProperties = async () => {
-    if (selectedLigands.length === 0) {
-      toast({
-        variant: "destructive",
-        title: "No ligands selected",
-        description: "Please select ligands to calculate properties.",
-      });
-      return;
-    }
-
-    try {
-      const response = await calculateProperties.mutateAsync(selectedLigands);
-      console.log('Properties calculation response:', response);
-      
-      if (response && typeof response === 'object' && 'results' in response) {
-        const typedResponse = response as { results: any[]; errors: any[] };
-        toast({
-          title: "Properties Calculated",
-          description: `Successfully calculated properties for ${typedResponse.results.length} ligands.`,
-        });
-        if (typedResponse.errors && typedResponse.errors.length > 0) {
-          typedResponse.errors.forEach((error: any) => {
-            toast({
-              variant: "destructive",
-              title: "Calculation Error",
-              description: `Ligand ${error.ligand_id}: ${error.error}`,
-            });
-          });
-        }
-      }
-    } catch (error) {
-      console.error('Error calculating properties:', error);
-    }
-  };
-
+ 
   // Apply molecular filters
   const handleApplyFilters = () => {
     const filteredLigands = ligands.filter((ligand) => {
@@ -275,6 +241,7 @@ const LigandWorkflow = () => {
   };
 
   // Prepare ligands for docking
+  // Prepare ligands for docking
   const handlePrepareLigands = async () => {
     if (selectedLigands.length === 0) {
       toast({
@@ -291,16 +258,32 @@ const LigandWorkflow = () => {
         filters,
         preparation_settings: preparationSettings
       });
-      
+
       if (response && typeof response === 'object' && 'results' in response) {
-        const typedResponse = response as { results: any[] };
+        const typedResponse = response as { results: any[], errors: any[] };
         toast({
-          title: "Preparation Started",
-          description: `Processing ${typedResponse.results.length} ligands for docking.`,
+          title: "Processing Started",
+          description: `Processing ${typedResponse.results.length} ligands for docking and calculating properties.`,
         });
+        if (typedResponse.errors.length > 0) {
+          typedResponse.errors.forEach((error: any) => {
+            toast({
+              variant: "destructive",
+              title: `Ligand ${error.ligand_id} Failed`,
+              description: error.error || 'Failed to process ligand.',
+            });
+          });
+        }
+        // Update ligands with new properties
+        refetch(); // Refresh ligand list to reflect new properties
       }
     } catch (error) {
-      console.error('Error preparing ligands:', error);
+      console.error('Error processing ligands:', error);
+      toast({
+        variant: "destructive",
+        title: "Processing Error",
+        description: "Failed to process ligands. Please try again.",
+      });
     }
   };
 
@@ -467,25 +450,18 @@ const LigandWorkflow = () => {
                 Ligands ({ligands.length})
               </CardTitle>
               <div className="flex space-x-2">
-                <Button
-                  variant="outline"
-                  onClick={handleCalculateProperties}
-                  disabled={selectedLigands.length === 0 || calculateProperties.isPending}
-                  size="sm"
-                >
-                  <Beaker className="h-4 w-4 mr-2" />
-                  Calculate Properties
-                </Button>
-                {shouldShowFilters && (
-                  <Button
-                    variant="outline"
-                    onClick={() => setShowFilters(!showFilters)}
-                    size="sm"
-                  >
-                    <Filter className="h-4 w-4 mr-2" />
-                    {showFilters ? 'Hide' : 'Show'} Filters
-                  </Button>
-                )}
+                <div className="flex space-x-2">
+                    {shouldShowFilters && (
+                      <Button
+                        variant="outline"
+                        onClick={() => setShowFilters(!showFilters)}
+                        size="sm"
+                      >
+                        <Filter className="h-4 w-4 mr-2" />
+                        {showFilters ? 'Hide' : 'Show'} Filters
+                      </Button>
+                    )}
+                  </div>
               </div>
             </div>
           </CardHeader>
@@ -616,8 +592,16 @@ const LigandWorkflow = () => {
                           <Badge variant="secondary">SMILES</Badge>
                         )}
                       </td>
-                      <td className="p-2">{ligand.molecular_weight ? `${ligand.molecular_weight.toFixed(1)}` : 'N/A'}</td>
-                      <td className="p-2">{ligand.logp ? `${ligand.logp.toFixed(2)}` : 'N/A'}</td>
+                      <td className="p-2">
+                        {typeof ligand.molecular_weight === 'number' && !isNaN(ligand.molecular_weight) 
+                          ? ligand.molecular_weight.toFixed(1) 
+                          : 'N/A'}
+                      </td>
+                      <td className="p-2">
+                        {typeof ligand.logp === 'number' && !isNaN(ligand.logp) 
+                          ? ligand.logp.toFixed(2) 
+                          : 'N/A'}
+                      </td>
                       <td className="p-2">{ligand.hbd ?? 'N/A'}</td>
                       <td className="p-2">{ligand.hba ?? 'N/A'}</td>
                       <td className="p-2">

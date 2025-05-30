@@ -1,4 +1,3 @@
-
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 interface RequestOptions extends RequestInit {
@@ -103,65 +102,57 @@ class ApiClient {
       body: JSON.stringify(data),
     });
   }
-
   async deleteLigand(id: string) {
     return this.request<void>(`/ligands/${id}`, { method: 'DELETE' });
   }
 
-  async fetchLigandFromPubChem(cid: string, name?: string) {
+  async fetchLigandFromPubChem(cid: string, name?: string | undefined) {
     return this.request<any>(`/ligands/fetchPubChem/${cid}`, {
       method: 'GET',
       ...(name && { 
         headers: { 
           ...this.getAuthHeaders(),
-          'X-Ligand-Name': name 
+                  'x-ligand-name': name 
         }
-      })
+      }),
     });
   }
 
-  async processLigands(ligand_ids: string[], filters?: any, preparation_settings?: any) {
+  async fetchLigandFromPubChemPost(data: { cid: string; name?: string }) {
+    return this.request<any>('/ligands/fetch-pubchem', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async processLigands(data: { ligand_ids: string[]; filters?: any; preparation_settings?: any }) {
     return this.request<any>('/ligands/process', {
       method: 'POST',
-      body: JSON.stringify({ ligand_ids, filters, preparation_settings }),
+      body: JSON.stringify(data),
     });
   }
 
-  async calculateMolecularProperties(ligand_ids: string[]) {
-    return this.request<any>('/ligands/calculate-properties', {
-      method: 'POST',
-      body: JSON.stringify({ ligand_ids }),
-    });
+  // Docking methods
+  async getDockingJobs() {
+    return this.request<any[]>('/docking');
   }
 
-  // Job methods
-  async getJobs() {
-    return this.request<any[]>('/jobs');
-  }
-
-  async createJob(data: any) {
-    return this.request<any>('/jobs', {
+  async createDockingJob(data: any) {
+    return this.request<any>('/docking', {
       method: 'POST',
       body: JSON.stringify(data),
     });
   }
 
-  async updateJobProgress(id: string, progress: number, status?: string) {
-    return this.request<any>(`/jobs/${id}/progress`, {
-      method: 'PATCH',
-      body: JSON.stringify({ progress, status }),
-    });
+  async deleteDockingJob(id: string) {
+    return this.request<void>(`/docking/${id}`, { method: 'DELETE' });
   }
 
-  // Organization methods
-  async getOrganizations() {
-    return this.request<any[]>('/organizations');
-  }
-
-  async createOrganization(data: any) {
-    return this.request<any>('/organizations', {
-      method: 'POST',
-      body: JSON.stringify(data),
+  // File download
+  async downloadFile(filename: string) {
+    return this.request<Blob>(`/ligands/files/${filename}`, {
+      method: 'GET',
+      responseType: 'blob',
     });
   }
 }

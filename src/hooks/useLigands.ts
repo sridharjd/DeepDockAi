@@ -1,4 +1,3 @@
-
 // useLigands.ts
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api';
@@ -182,43 +181,6 @@ export const useProcessLigands = () => {
         variant: "destructive",
         title: "Error",
         description: error.message || "Failed to process ligands",
-      });
-    },
-  });
-};
-
-export const useCalculateMolecularProperties = () => {
-  const queryClient = useQueryClient();
-  const { toast } = useToast();
-  
-  return useMutation({
-    mutationFn: (ligandIds: string[]) => {
-      return apiClient.request('/ligands/calculate-properties', {
-        method: 'POST',
-        body: JSON.stringify({ ligand_ids: ligandIds }),
-      });
-    },
-    onSuccess: (data: any) => {
-      queryClient.invalidateQueries({ queryKey: ['ligands'] });
-      toast({
-        title: "Success",
-        description: `Properties calculated for ${data.results.length} ligands`,
-      });
-      if (data.errors.length > 0) {
-        data.errors.forEach((error: any) => {
-          toast({
-            variant: "destructive",
-            title: "Calculation Error",
-            description: `Failed for ligand ${error.ligand_id}: ${error.error}`,
-          });
-        });
-      }
-    },
-    onError: (error: Error) => {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: error.message || "Failed to calculate molecular properties",
       });
     },
   });
