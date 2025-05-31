@@ -1,3 +1,4 @@
+
 const http = require('http');
 const { Server } = require('socket.io');
 const express = require('express');
@@ -9,6 +10,7 @@ require('dotenv').config();
 const { testConnection } = require('./config/database');
 const authRoutes = require('./routes/auth');
 const proteinRoutes = require('./routes/proteins');
+const proteinFastaRoutes = require('./routes/proteins-fasta');
 const ligandRoutes = require('./routes/ligands');
 const jobRoutes = require('./routes/jobs');
 const organizationRoutes = require('./routes/organizations');
@@ -90,6 +92,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // Routes - removed RDKit dependency since we're using OpenBabel
 app.use('/api/auth', authRoutes);
 app.use('/api/proteins', proteinRoutes(io));
+app.use('/api/proteins', proteinFastaRoutes);
 app.use('/api/ligands', ligandRoutes(null)); // Pass null instead of rdkit
 app.use('/api/jobs', jobRoutes);
 app.use('/api/organizations', organizationRoutes);

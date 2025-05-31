@@ -7,9 +7,17 @@ import { useToast } from '@/hooks/use-toast';
 export interface Job {
   id: string;
   name: string;
+  description?: string;
   type: 'docking' | 'ligand_preparation' | 'protein_preparation';
+  job_type: 'docking' | 'screening' | 'optimization';
   status: 'pending' | 'running' | 'completed' | 'failed';
   progress: number;
+  protein_id?: string;
+  ligand_id?: string;
+  docking_settings?: any;
+  binding_affinity?: number;
+  result_file_url?: string;
+  completed_at?: string;
   created_by: string;
   organization_id?: string;
   created_at: string;

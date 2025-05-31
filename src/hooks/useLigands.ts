@@ -1,3 +1,4 @@
+
 // useLigands.ts
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api';
@@ -9,6 +10,7 @@ export interface Ligand {
   name: string;
   pubchem_id?: string;
   smiles_string?: string;
+  prepared_smiles?: string;
   molecular_formula?: string;
   molecular_weight?: number;
   logp?: number;
@@ -18,10 +20,9 @@ export interface Ligand {
   tpsa?: number;
   lipinski_compliant?: boolean;
   description?: string;
-  structure_file_path?: string;
-  structure_file_url?: string;
   preparation_status: 'pending' | 'processing' | 'completed' | 'failed';
   preparation_settings: any;
+  selected?: boolean;
   created_by: string;
   organization_id?: string;
   created_at: string;

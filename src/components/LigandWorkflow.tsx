@@ -1,48 +1,34 @@
 
-import React, { useState, useRef } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import React, { useState } from 'react';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
-import { Progress } from '@/components/ui/progress';
-import { Upload, Plus, Eye, Download, Trash2, FileText, Database, Beaker, CheckCircle } from 'lucide-react';
-import { useLigands, useCreateLigand, useFetchFromPubChem, useProcessLigands, useUpdateLigand, useDeleteLigand } from '@/hooks/useLigands';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Textarea } from '@/components/ui/textarea';
+import { AlertCircle, Loader2, Plus, Upload, Database, Eye, Download, Trash2, CheckSquare, Square } from 'lucide-react';
+import { useLigands, useCreateLigand, useDeleteLigand, useUpdateLigand, useFetchFromPubChem } from '@/hooks/useLigands';
 import { useToast } from '@/hooks/use-toast';
 import Viewer3DModal from '@/components/Viewer3DModal';
 
 const LigandWorkflow = () => {
-  const [activeTab, setActiveTab] = useState('get');
+  const [activeTab, setActiveTab] = useState('input');
   const [pubchemId, setPubchemId] = useState('');
   const [ligandName, setLigandName] = useState('');
   const [smilesInput, setSmilesInput] = useState('');
-  const [csvFile, setCsvFile] = useState<File | null>(null);
-  const [selectedLigandIds, setSelectedLigandIds] = useState<string[]>([]);
-  const [preparationSettings, setPreparationSettings] = useState({
-    calculate_properties: true,
-    generate_conformers: true,
-    optimize_geometry: true,
-    assign_charges: true,
-    ph: 7.4,
-    max_conformers: 10
-  });
-  const [viewer3DOpen, setViewer3DOpen] = useState(false);
-  const [selectedLigandForView, setSelectedLigandForView] = useState<any>(null);
-  
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [csvData, setCsvData] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [selectedAll, setSelectedAll] = useState(false);
+  const [viewer3DModal, setViewer3DModal] = useState<{ open: boolean; ligand?: any }>({ open: false });
+
+  const { data: ligands = [] } = useLigands();
+  const createLigand = useCreateLigand();
+  const deleteLigand = useDeleteLigand();
+  const updateLigand = useUpdateLigand();
+  const fetchFromPubChem = useFetchFromPubChem();
   const { toast } = useToast();
-  
-  const { data: ligands = [], isLoading: ligandsLoading, refetch: refetchLigands } = useLigands();
-  const createLigandMutation = useCreateLigand();
-  const fetchFromPubChemMutation = useFetchFromPubChem();
-  const processLigandsMutation = useProcessLigands();
-  const updateLigandMutation = useUpdateLigand();
-  const deleteLigandMutation = useDeleteLigand();
 
   const handlePubChemFetch = async () => {
     if (!pubchemId.trim()) {
@@ -54,15 +40,18 @@ const LigandWorkflow = () => {
       return;
     }
 
+    setIsLoading(true);
     try {
-      await fetchFromPubChemMutation.mutateAsync({
-        cid: pubchemId.trim(),
+      await fetchFromPubChem.mutateAsync({
+        cid: pubchemId,
         name: ligandName || undefined
       });
       setPubchemId('');
       setLigandName('');
     } catch (error) {
       console.error('PubChem fetch error:', error);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -76,156 +65,165 @@ const LigandWorkflow = () => {
       return;
     }
 
+    setIsLoading(true);
     try {
-      await createLigandMutation.mutateAsync({
-        name: ligandName || `SMILES_${Date.now()}`,
+      await createLigand.mutateAsync({
+        name: ligandName || `SMILES Ligand ${Date.now()}`,
         smiles_string: smilesInput.trim(),
         preparation_status: 'pending',
-        preparation_settings: preparationSettings
+        preparation_settings: {}
       });
       setSmilesInput('');
       setLigandName('');
     } catch (error) {
-      console.error('SMILES submission error:', error);
+      console.error('SMILES creation error:', error);
+    } finally {
+      setIsLoading(false);
     }
   };
 
-  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  const handleCSVSubmit = async () => {
+    if (!csvData.trim()) {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Please enter CSV data",
+      });
+      return;
+    }
 
-    setCsvFile(file);
-    
+    setIsLoading(true);
     try {
-      const text = await file.text();
-      const lines = text.split('\n').filter(line => line.trim());
+      const lines = csvData.trim().split('\n');
+      const header = lines[0].toLowerCase();
       
-      if (lines.length === 0) {
-        toast({
-          variant: "destructive",
-          title: "Error",
-          description: "File is empty",
-        });
-        return;
+      if (!header.includes('smiles')) {
+        throw new Error('CSV must contain a SMILES column');
       }
 
-      const ligandPromises = lines.map(async (line, index) => {
-        const smiles = line.trim();
-        if (!smiles) return;
+      const smilesIndex = header.split(',').findIndex(col => col.trim().includes('smiles'));
+      const nameIndex = header.split(',').findIndex(col => col.trim().includes('name'));
 
-        return createLigandMutation.mutateAsync({
-          name: `CSV_Ligand_${index + 1}`,
-          smiles_string: smiles,
-          preparation_status: 'pending',
-          preparation_settings: preparationSettings
-        });
+      const ligandPromises = lines.slice(1).map(async (line, index) => {
+        const columns = line.split(',');
+        const smiles = columns[smilesIndex]?.trim();
+        const name = nameIndex >= 0 ? columns[nameIndex]?.trim() : `CSV Ligand ${index + 1}`;
+
+        if (smiles) {
+          return createLigand.mutateAsync({
+            name: name || `CSV Ligand ${index + 1}`,
+            smiles_string: smiles,
+            preparation_status: 'pending',
+            preparation_settings: {}
+          });
+        }
       });
 
-      await Promise.allSettled(ligandPromises);
-      
+      await Promise.all(ligandPromises.filter(Boolean));
+      setCsvData('');
       toast({
         title: "Success",
-        description: `Processed ${lines.length} SMILES from file`,
+        description: `${ligandPromises.length} ligands imported from CSV`,
       });
-      
-      setCsvFile(null);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
     } catch (error) {
-      console.error('File upload error:', error);
+      console.error('CSV import error:', error);
       toast({
         variant: "destructive",
         title: "Error",
-        description: "Failed to process file",
+        description: error instanceof Error ? error.message : "Failed to import CSV data",
       });
+    } finally {
+      setIsLoading(false);
     }
   };
 
-  const downloadSampleCSV = () => {
-    const sampleData = [
-      'CCO',
-      'CC(=O)OC1=CC=CC=C1C(=O)O',
-      'CN1C=NC2=C1C(=O)N(C(=O)N2C)C',
-      'CC1=CC=C(C=C1)C(C)C(=O)O'
-    ].join('\n');
+  const handleSelectAll = () => {
+    const newSelectedAll = !selectedAll;
+    setSelectedAll(newSelectedAll);
     
-    const blob = new Blob([sampleData], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'sample_smiles.csv';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    ligands.forEach(ligand => {
+      if (ligand.preparation_status === 'completed') {
+        updateLigand.mutate({
+          id: ligand.id,
+          data: { selected: newSelectedAll }
+        });
+      }
+    });
   };
 
-  const handlePrepareLigands = async () => {
-    if (selectedLigandIds.length === 0) {
+  const handleSelectLigand = (ligandId: string, selected: boolean) => {
+    updateLigand.mutate({
+      id: ligandId,
+      data: { selected }
+    });
+  };
+
+  const handleDeleteSelected = async () => {
+    const selectedLigands = ligands.filter(l => l.selected && l.preparation_status === 'completed');
+    
+    if (selectedLigands.length === 0) {
       toast({
         variant: "destructive",
         title: "Error",
-        description: "Please select ligands to prepare",
+        description: "No ligands selected for deletion",
       });
       return;
     }
 
     try {
-      await processLigandsMutation.mutateAsync({
-        ligand_ids: selectedLigandIds,
-        preparation_settings: preparationSettings
+      await Promise.all(selectedLigands.map(ligand => 
+        deleteLigand.mutateAsync(ligand.id)
+      ));
+      setSelectedAll(false);
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Failed to delete some ligands",
       });
-      setSelectedLigandIds([]);
-    } catch (error) {
-      console.error('Ligand preparation error:', error);
     }
   };
 
-  const handleViewLigand = (ligand: any) => {
-    setSelectedLigandForView(ligand);
-    setViewer3DOpen(true);
-  };
-
-  const handleDeleteLigand = async (id: string) => {
-    try {
-      await deleteLigandMutation.mutateAsync(id);
-    } catch (error) {
-      console.error('Delete ligand error:', error);
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'completed': return 'bg-green-100 text-green-700';
+      case 'processing': return 'bg-yellow-100 text-yellow-700';
+      case 'failed': return 'bg-red-100 text-red-700';
+      default: return 'bg-gray-100 text-gray-700';
     }
   };
 
-  const libraryLigands = ligands.filter(l => l.preparation_status === 'pending');
   const readyLigands = ligands.filter(l => l.preparation_status === 'completed');
 
   return (
     <div className="space-y-6">
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-4">
-          <TabsTrigger value="get">Get Ligands</TabsTrigger>
-          <TabsTrigger value="library">Library ({libraryLigands.length})</TabsTrigger>
-          <TabsTrigger value="prepare">Prepare</TabsTrigger>
-          <TabsTrigger value="ready">Ready for Docking ({readyLigands.length})</TabsTrigger>
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <TabsList className="grid w-full grid-cols-2">
+          <TabsTrigger value="input">Ligand Input</TabsTrigger>
+          <TabsTrigger value="ready">Ready for Docking</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="get" className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* PubChem Search */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center">
-                  <Database className="h-5 w-5 mr-2 text-blue-600" />
-                  PubChem Database
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
+        <TabsContent value="input" className="space-y-6">
+          {/* PubChem Input */}
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
+            <CardHeader>
+              <CardTitle className="flex items-center">
+                <Database className="h-5 w-5 mr-2 text-purple-600" />
+                PubChem Database
+              </CardTitle>
+              <CardDescription>
+                Fetch ligands directly from PubChem using CID
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <Label htmlFor="pubchem-id">PubChem CID</Label>
                   <Input
                     id="pubchem-id"
                     value={pubchemId}
                     onChange={(e) => setPubchemId(e.target.value)}
-                    placeholder="Enter PubChem CID (e.g., 2244)"
+                    placeholder="e.g., 2244"
                   />
                 </div>
                 <div>
@@ -234,333 +232,233 @@ const LigandWorkflow = () => {
                     id="ligand-name"
                     value={ligandName}
                     onChange={(e) => setLigandName(e.target.value)}
-                    placeholder="Enter custom name"
+                    placeholder="Custom ligand name"
                   />
-                </div>
-                <Button 
-                  onClick={handlePubChemFetch}
-                  disabled={fetchFromPubChemMutation.isPending}
-                  className="w-full"
-                >
-                  {fetchFromPubChemMutation.isPending ? 'Fetching...' : 'Fetch from PubChem'}
-                </Button>
-              </CardContent>
-            </Card>
-
-            {/* SMILES Input */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center">
-                  <Beaker className="h-5 w-5 mr-2 text-purple-600" />
-                  SMILES Input
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div>
-                  <Label htmlFor="smiles-input">SMILES String</Label>
-                  <Textarea
-                    id="smiles-input"
-                    value={smilesInput}
-                    onChange={(e) => setSmilesInput(e.target.value)}
-                    placeholder="Enter SMILES string (e.g., CCO)"
-                    className="min-h-[100px]"
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="smiles-name">Ligand Name (Optional)</Label>
-                  <Input
-                    id="smiles-name"
-                    value={ligandName}
-                    onChange={(e) => setLigandName(e.target.value)}
-                    placeholder="Enter custom name"
-                  />
-                </div>
-                <Button 
-                  onClick={handleSmilesSubmit}
-                  disabled={createLigandMutation.isPending}
-                  className="w-full"
-                >
-                  {createLigandMutation.isPending ? 'Adding...' : 'Add Ligand'}
-                </Button>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* CSV Upload */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center">
-                <Upload className="h-5 w-5 mr-2 text-green-600" />
-                Bulk Upload
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center space-x-4">
-                <Input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".csv,.txt"
-                  onChange={handleFileUpload}
-                  className="flex-1"
-                />
-                <Button variant="outline" onClick={downloadSampleCSV}>
-                  <FileText className="h-4 w-4 mr-2" />
-                  Sample CSV
-                </Button>
-              </div>
-              <p className="text-sm text-gray-500">
-                Upload a CSV/TXT file with one SMILES string per line. Properties will be calculated automatically using RDKit.
-              </p>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="library" className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Ligand Library</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {libraryLigands.length === 0 ? (
-                <div className="text-center py-8 text-gray-500">
-                  No ligands in library. Add ligands from the "Get Ligands" tab.
-                </div>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="w-12">
-                        <Checkbox
-                          checked={selectedLigandIds.length === libraryLigands.length}
-                          onCheckedChange={(checked) => {
-                            if (checked) {
-                              setSelectedLigandIds(libraryLigands.map(l => l.id));
-                            } else {
-                              setSelectedLigandIds([]);
-                            }
-                          }}
-                        />
-                      </TableHead>
-                      <TableHead>Name</TableHead>
-                      <TableHead>SMILES</TableHead>
-                      <TableHead>Properties</TableHead>
-                      <TableHead>Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {libraryLigands.map((ligand) => (
-                      <TableRow key={ligand.id}>
-                        <TableCell>
-                          <Checkbox
-                            checked={selectedLigandIds.includes(ligand.id)}
-                            onCheckedChange={(checked) => {
-                              if (checked) {
-                                setSelectedLigandIds([...selectedLigandIds, ligand.id]);
-                              } else {
-                                setSelectedLigandIds(selectedLigandIds.filter(id => id !== ligand.id));
-                              }
-                            }}
-                          />
-                        </TableCell>
-                        <TableCell className="font-medium">{ligand.name}</TableCell>
-                        <TableCell className="font-mono text-sm max-w-xs truncate">
-                          {ligand.smiles_string}
-                        </TableCell>
-                        <TableCell>
-                          <div className="space-y-1 text-xs">
-                            {ligand.molecular_weight && <div>MW: {ligand.molecular_weight.toFixed(2)}</div>}
-                            {ligand.logp && <div>LogP: {ligand.logp.toFixed(2)}</div>}
-                            {ligand.hbd !== null && <div>HBD: {ligand.hbd}</div>}
-                            {ligand.hba !== null && <div>HBA: {ligand.hba}</div>}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex space-x-2">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleDeleteLigand(ligand.id)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="prepare" className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Preparation Settings</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="calc-props"
-                    checked={preparationSettings.calculate_properties}
-                    onCheckedChange={(checked) => 
-                      setPreparationSettings(prev => ({ 
-                        ...prev, 
-                        calculate_properties: checked === true 
-                      }))
-                    }
-                  />
-                  <Label htmlFor="calc-props">Calculate Properties</Label>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="gen-conf"
-                    checked={preparationSettings.generate_conformers}
-                    onCheckedChange={(checked) => 
-                      setPreparationSettings(prev => ({ 
-                        ...prev, 
-                        generate_conformers: checked === true 
-                      }))
-                    }
-                  />
-                  <Label htmlFor="gen-conf">Generate Conformers</Label>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="opt-geom"
-                    checked={preparationSettings.optimize_geometry}
-                    onCheckedChange={(checked) => 
-                      setPreparationSettings(prev => ({ 
-                        ...prev, 
-                        optimize_geometry: checked === true 
-                      }))
-                    }
-                  />
-                  <Label htmlFor="opt-geom">Optimize Geometry</Label>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="assign-charges"
-                    checked={preparationSettings.assign_charges}
-                    onCheckedChange={(checked) => 
-                      setPreparationSettings(prev => ({ 
-                        ...prev, 
-                        assign_charges: checked === true 
-                      }))
-                    }
-                  />
-                  <Label htmlFor="assign-charges">Assign Charges</Label>
                 </div>
               </div>
               
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <Label htmlFor="ph">pH</Label>
-                  <Input
-                    id="ph"
-                    type="number"
-                    step="0.1"
-                    value={preparationSettings.ph}
-                    onChange={(e) => setPreparationSettings(prev => ({ 
-                      ...prev, 
-                      ph: parseFloat(e.target.value) || 7.4 
-                    }))}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="max-conf">Max Conformers</Label>
-                  <Input
-                    id="max-conf"
-                    type="number"
-                    value={preparationSettings.max_conformers}
-                    onChange={(e) => setPreparationSettings(prev => ({ 
-                      ...prev, 
-                      max_conformers: parseInt(e.target.value) || 10 
-                    }))}
-                  />
-                </div>
-              </div>
-
               <Button 
-                onClick={handlePrepareLigands}
-                disabled={selectedLigandIds.length === 0 || processLigandsMutation.isPending}
+                onClick={handlePubChemFetch} 
+                disabled={isLoading || !pubchemId.trim()}
                 className="w-full"
               >
-                {processLigandsMutation.isPending ? 'Preparing...' : `Prepare ${selectedLigandIds.length} Ligands`}
+                {isLoading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Fetching from PubChem...
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-4 w-4 mr-2" />
+                    Fetch from PubChem
+                  </>
+                )}
+              </Button>
+            </CardContent>
+          </Card>
+
+          {/* SMILES Input */}
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
+            <CardHeader>
+              <CardTitle>SMILES String Input</CardTitle>
+              <CardDescription>
+                Enter SMILES notation for molecular structure
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div>
+                <Label htmlFor="smiles-input">SMILES String</Label>
+                <Input
+                  id="smiles-input"
+                  value={smilesInput}
+                  onChange={(e) => setSmilesInput(e.target.value)}
+                  placeholder="e.g., CCO (ethanol)"
+                />
+              </div>
+              
+              <Button 
+                onClick={handleSmilesSubmit} 
+                disabled={isLoading || !smilesInput.trim()}
+                className="w-full"
+              >
+                {isLoading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Processing SMILES...
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-4 w-4 mr-2" />
+                    Add SMILES Ligand
+                  </>
+                )}
+              </Button>
+            </CardContent>
+          </Card>
+
+          {/* CSV/Excel Input */}
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
+            <CardHeader>
+              <CardTitle className="flex items-center">
+                <Upload className="h-5 w-5 mr-2 text-blue-600" />
+                CSV/Excel Data
+              </CardTitle>
+              <CardDescription>
+                Paste CSV data with SMILES column for batch import
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div>
+                <Label htmlFor="csv-data">CSV Data</Label>
+                <Textarea
+                  id="csv-data"
+                  value={csvData}
+                  onChange={(e) => setCsvData(e.target.value)}
+                  placeholder="name,smiles&#10;Aspirin,CC(=O)OC1=CC=CC=C1C(=O)O&#10;Caffeine,CN1C=NC2=C1C(=O)N(C(=O)N2C)C"
+                  rows={6}
+                />
+              </div>
+              
+              <Button 
+                onClick={handleCSVSubmit} 
+                disabled={isLoading || !csvData.trim()}
+                className="w-full"
+              >
+                {isLoading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Importing CSV...
+                  </>
+                ) : (
+                  <>
+                    <Upload className="h-4 w-4 mr-2" />
+                    Import from CSV
+                  </>
+                )}
               </Button>
             </CardContent>
           </Card>
         </TabsContent>
 
         <TabsContent value="ready" className="space-y-6">
-          <Card>
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
             <CardHeader>
-              <CardTitle>Ready for Docking</CardTitle>
+              <CardTitle className="flex items-center justify-between">
+                <span className="flex items-center">
+                  <CheckSquare className="h-5 w-5 mr-2 text-green-600" />
+                  Ready for Docking ({readyLigands.length})
+                </span>
+                <div className="flex items-center space-x-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleSelectAll}
+                  >
+                    {selectedAll ? (
+                      <>
+                        <Square className="h-4 w-4 mr-2" />
+                        Unselect All
+                      </>
+                    ) : (
+                      <>
+                        <CheckSquare className="h-4 w-4 mr-2" />
+                        Select All
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={handleDeleteSelected}
+                    disabled={!ligands.some(l => l.selected)}
+                  >
+                    <Trash2 className="h-4 w-4 mr-2" />
+                    Delete Selected
+                  </Button>
+                </div>
+              </CardTitle>
             </CardHeader>
             <CardContent>
               {readyLigands.length === 0 ? (
                 <div className="text-center py-8 text-gray-500">
-                  No ligands ready for docking. Prepare ligands from the "Prepare" tab.
+                  No ligands ready for docking yet. Process some ligands first.
                 </div>
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Name</TableHead>
-                      <TableHead>SMILES</TableHead>
-                      <TableHead>Properties</TableHead>
-                      <TableHead>Lipinski</TableHead>
-                      <TableHead>Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {readyLigands.map((ligand) => (
-                      <TableRow key={ligand.id}>
-                        <TableCell className="font-medium">{ligand.name}</TableCell>
-                        <TableCell className="font-mono text-sm max-w-xs truncate">
-                          {ligand.smiles_string}
-                        </TableCell>
-                        <TableCell>
-                          <div className="space-y-1 text-xs">
-                            {ligand.molecular_weight && <div>MW: {ligand.molecular_weight.toFixed(2)}</div>}
-                            {ligand.logp && <div>LogP: {ligand.logp.toFixed(2)}</div>}
-                            {ligand.hbd !== null && <div>HBD: {ligand.hbd}</div>}
-                            {ligand.hba !== null && <div>HBA: {ligand.hba}</div>}
-                            {ligand.rotatable_bonds !== null && <div>RotB: {ligand.rotatable_bonds}</div>}
-                            {ligand.tpsa && <div>TPSA: {ligand.tpsa.toFixed(2)}</div>}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={ligand.lipinski_compliant ? "default" : "destructive"}>
-                            {ligand.lipinski_compliant ? "Pass" : "Fail"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex space-x-2">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleViewLigand(ligand)}
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => {
-                                // Handle download
-                              }}
-                            >
-                              <Download className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <div className="overflow-x-auto">
+                  <table className="w-full">
+                    <thead>
+                      <tr className="border-b border-slate-200">
+                        <th className="text-left py-3 px-2 font-medium text-slate-600">Select</th>
+                        <th className="text-left py-3 px-2 font-medium text-slate-600">Ligand</th>
+                        <th className="text-left py-3 px-2 font-medium text-slate-600">MW</th>
+                        <th className="text-left py-3 px-2 font-medium text-slate-600">LogP</th>
+                        <th className="text-left py-3 px-2 font-medium text-slate-600">Lipinski</th>
+                        <th className="text-left py-3 px-2 font-medium text-slate-600">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {readyLigands.map((ligand) => (
+                        <tr key={ligand.id} className="border-b border-slate-100 hover:bg-purple-50/50">
+                          <td className="py-3 px-2">
+                            <Checkbox
+                              checked={ligand.selected || false}
+                              onCheckedChange={(checked) => 
+                                handleSelectLigand(ligand.id, checked as boolean)
+                              }
+                            />
+                          </td>
+                          <td className="py-3 px-2">
+                            <div>
+                              <p className="font-medium text-slate-800">{ligand.name}</p>
+                              <p className="text-sm text-slate-500 font-mono">
+                                {ligand.smiles_string?.substring(0, 30)}
+                                {ligand.smiles_string && ligand.smiles_string.length > 30 ? '...' : ''}
+                              </p>
+                            </div>
+                          </td>
+                          <td className="py-3 px-2 text-slate-700">
+                            {ligand.molecular_weight ? `${ligand.molecular_weight.toFixed(1)}` : 'N/A'}
+                          </td>
+                          <td className="py-3 px-2 text-slate-700">
+                            {ligand.logp ? ligand.logp.toFixed(2) : 'N/A'}
+                          </td>
+                          <td className="py-3 px-2">
+                            <Badge className={ligand.lipinski_compliant ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}>
+                              {ligand.lipinski_compliant ? 'Pass' : 'Fail'}
+                            </Badge>
+                          </td>
+                          <td className="py-3 px-2">
+                            <div className="flex space-x-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 w-8 p-0"
+                                onClick={() => setViewer3DModal({ open: true, ligand })}
+                              >
+                                <Eye className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 w-8 p-0"
+                              >
+                                <Download className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 w-8 p-0 text-red-600 hover:text-red-700"
+                                onClick={() => deleteLigand.mutate(ligand.id)}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </CardContent>
           </Card>
@@ -568,12 +466,10 @@ const LigandWorkflow = () => {
       </Tabs>
 
       <Viewer3DModal
-        isOpen={viewer3DOpen}
-        onClose={() => setViewer3DOpen(false)}
-        structureType="ligand"
-        itemId={selectedLigandForView?.id || ''}
-        itemName={selectedLigandForView?.name || ''}
-        smilesString={selectedLigandForView?.smiles_string}
+        open={viewer3DModal.open}
+        onOpenChange={(open) => setViewer3DModal({ open })}
+        data={viewer3DModal.ligand}
+        type="ligand"
       />
     </div>
   );

@@ -1,28 +1,33 @@
-
 import React, { useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
-import { Eye, Download, Trash2, Database, Settings, Grid3X3 } from 'lucide-react';
-import { useProteins, useCreateProtein } from '@/hooks/useProteins';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { AlertCircle, Loader2, Plus, Play, Database, Eye, Download, Trash2, Grid3X3, CheckSquare, Square } from 'lucide-react';
+import { useProteins, useCreateProtein, useDeleteProtein, useUpdateProtein } from '@/hooks/useProteins';
 import { useToast } from '@/hooks/use-toast';
 import Viewer3DModal from '@/components/Viewer3DModal';
+import GridSetupModal from '@/components/GridSetupModal';
 
 interface ProteinPreparationWorkflowProps {
   organizationId?: string;
 }
 
 const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({ organizationId }) => {
-  const [activeTab, setActiveTab] = useState('get');
+  const [activeTab, setActiveTab] = useState('input');
   const [pdbId, setPdbId] = useState('');
   const [proteinName, setProteinName] = useState('');
-  const [selectedProteinIds, setSelectedProteinIds] = useState<string[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [selectedAll, setSelectedAll] = useState(false);
+  const [viewer3DModal, setViewer3DModal] = useState<{ open: boolean; protein?: any }>({ open: false });
+  const [gridModal, setGridModal] = useState<{ open: boolean; protein?: any }>({ open: false });
+
   const [preparationSettings, setPreparationSettings] = useState({
     remove_water: true,
     add_hydrogens: true,
@@ -30,26 +35,16 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
     remove_heteroatoms: false,
     optimize_side_chains: true,
     ph: 7.4,
-    output_format: 'pdbqt'
+    output_format: 'pdbqt' as 'pdbqt' | 'pdb' | 'mol2'
   });
-  const [gridSettings, setGridSettings] = useState({
-    grid_type: 'auto', // auto or manual
-    center_x: 0,
-    center_y: 0,
-    center_z: 0,
-    size_x: 20,
-    size_y: 20,
-    size_z: 20,
-    spacing: 0.375
-  });
-  const [viewer3DOpen, setViewer3DOpen] = useState(false);
-  const [selectedProteinForView, setSelectedProteinForView] = useState<any>(null);
-  
-  const { toast } = useToast();
-  
-  const { data: proteins = [], isLoading: proteinsLoading, refetch: refetchProteins } = useProteins();
-  const createProteinMutation = useCreateProtein();
 
+  const { data: proteins = [], refetch } = useProteins();
+  const createProtein = useCreateProtein();
+  const deleteProtein = useDeleteProtein();
+  const updateProtein = useUpdateProtein();
+  const { toast } = useToast();
+
+  // Fix CORS by using a backend proxy
   const handlePdbFetch = async () => {
     if (!pdbId.trim()) {
       toast({
@@ -60,287 +55,231 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
       return;
     }
 
+    setIsLoading(true);
     try {
-      // Fetch FASTA sequence from RCSB PDB
-      const response = await fetch(`https://data.rcsb.org/rest/v1/core/entry/${pdbId.toLowerCase()}`);
-      if (!response.ok) {
-        throw new Error('PDB ID not found');
-      }
-      
-      const pdbData = await response.json();
-      
-      // Fetch FASTA sequence
-      const fastaResponse = await fetch(`https://www.rcsb.org/fasta/entry/${pdbId.toLowerCase()}`);
-      const fastaSequence = await fastaResponse.text();
-
-      await createProteinMutation.mutateAsync({
-        name: proteinName || `${pdbId.toUpperCase()}_${pdbData.struct?.title || 'Unknown'}`,
-        pdb_id: pdbId.toUpperCase(),
-        description: pdbData.struct?.title || '',
-        fasta_sequence: fastaSequence,
-        resolution: pdbData.refine?.[0]?.ls_d_res_high || null,
-        method: pdbData.exptl?.[0]?.method || '',
-        preparation_status: 'pending',
-        preparationSettings: preparationSettings,
-        organization_id: organizationId
+      // Use backend API to fetch FASTA sequence (avoiding CORS)
+      const response = await fetch(`http://localhost:5000/api/proteins/fetch-fasta/${pdbId}`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,
+        },
       });
+
+      if (!response.ok) {
+        throw new Error(`Failed to fetch protein data: ${response.statusText}`);
+      }
+
+      const data = await response.json();
       
+      await createProtein.mutateAsync({
+        name: proteinName || `Protein ${pdbId.toUpperCase()}`,
+        pdb_id: pdbId.toUpperCase(),
+        sequence: data.sequence,
+        preparation_status: 'pending',
+        preparationSettings,
+        organization_id: organizationId,
+      });
+
       setPdbId('');
       setProteinName('');
-      
       toast({
         title: "Success",
-        description: "Protein fetched successfully from RCSB PDB",
+        description: "Protein sequence fetched and added successfully",
       });
     } catch (error) {
       console.error('PDB fetch error:', error);
       toast({
         variant: "destructive",
         title: "Error",
-        description: "Failed to fetch protein from RCSB PDB",
+        description: error instanceof Error ? error.message : "Failed to fetch protein data",
       });
+    } finally {
+      setIsLoading(false);
     }
   };
 
-  const handlePrepareProteins = async () => {
-    if (selectedProteinIds.length === 0) {
+  const handleSelectAll = () => {
+    const newSelectedAll = !selectedAll;
+    setSelectedAll(newSelectedAll);
+    
+    proteins.forEach(protein => {
+      if (protein.preparation_status === 'completed') {
+        updateProtein.mutate({
+          id: protein.id,
+          data: { selected: newSelectedAll }
+        });
+      }
+    });
+  };
+
+  const handleSelectProtein = (proteinId: string, selected: boolean) => {
+    updateProtein.mutate({
+      id: proteinId,
+      data: { selected }
+    });
+  };
+
+  const handleDeleteSelected = async () => {
+    const selectedProteins = proteins.filter(p => p.selected && p.preparation_status === 'completed');
+    
+    if (selectedProteins.length === 0) {
       toast({
         variant: "destructive",
         title: "Error",
-        description: "Please select proteins to prepare",
+        description: "No proteins selected for deletion",
       });
       return;
     }
 
-    // TODO: Implement protein preparation
-    toast({
-      title: "Info",
-      description: "Protein preparation will be implemented",
-    });
+    try {
+      await Promise.all(selectedProteins.map(protein => 
+        deleteProtein.mutateAsync(protein.id)
+      ));
+      setSelectedAll(false);
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Failed to delete some proteins",
+      });
+    }
   };
 
-  const handleSetupGrid = (proteinId: string) => {
-    // TODO: Implement grid setup
-    toast({
-      title: "Info",
-      description: "Grid setup will be implemented",
-    });
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'completed': return 'bg-green-100 text-green-700';
+      case 'processing': return 'bg-yellow-100 text-yellow-700';
+      case 'failed': return 'bg-red-100 text-red-700';
+      default: return 'bg-gray-100 text-gray-700';
+    }
   };
 
-  const handleViewProtein = (protein: any) => {
-    setSelectedProteinForView(protein);
-    setViewer3DOpen(true);
-  };
-
-  const handleDeleteProtein = async (id: string) => {
-    // TODO: Implement protein deletion
-    toast({
-      title: "Info",
-      description: "Protein deletion will be implemented",
-    });
-  };
-
-  const libraryProteins = proteins.filter(p => p.preparation_status === 'pending');
   const readyProteins = proteins.filter(p => p.preparation_status === 'completed');
 
   return (
     <div className="space-y-6">
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-4">
-          <TabsTrigger value="get">Get Proteins</TabsTrigger>
-          <TabsTrigger value="library">Library ({libraryProteins.length})</TabsTrigger>
-          <TabsTrigger value="prepare">Prepare</TabsTrigger>
-          <TabsTrigger value="ready">Ready for Docking ({readyProteins.length})</TabsTrigger>
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <TabsList className="grid w-full grid-cols-2">
+          <TabsTrigger value="input">Protein Input</TabsTrigger>
+          <TabsTrigger value="ready">Ready for Docking</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="get" className="space-y-6">
-          <Card>
+        <TabsContent value="input" className="space-y-6">
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
             <CardHeader>
               <CardTitle className="flex items-center">
-                <Database className="h-5 w-5 mr-2 text-blue-600" />
-                RCSB PDB Database
+                <Database className="h-5 w-5 mr-2 text-teal-600" />
+                PDB ID Input
               </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
-                <Label htmlFor="pdb-id">PDB ID</Label>
-                <Input
-                  id="pdb-id"
-                  value={pdbId}
-                  onChange={(e) => setPdbId(e.target.value)}
-                  placeholder="Enter PDB ID (e.g., 1HTM)"
-                />
-              </div>
-              <div>
-                <Label htmlFor="protein-name">Protein Name (Optional)</Label>
-                <Input
-                  id="protein-name"
-                  value={proteinName}
-                  onChange={(e) => setProteinName(e.target.value)}
-                  placeholder="Enter custom name"
-                />
-              </div>
-              <Button 
-                onClick={handlePdbFetch}
-                disabled={createProteinMutation.isPending}
-                className="w-full"
-              >
-                {createProteinMutation.isPending ? 'Fetching...' : 'Fetch from RCSB PDB'}
-              </Button>
-              <p className="text-sm text-gray-500">
-                This will fetch the FASTA sequence and protein details from RCSB PDB database.
-              </p>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="library" className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Protein Library</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {libraryProteins.length === 0 ? (
-                <div className="text-center py-8 text-gray-500">
-                  No proteins in library. Add proteins from the "Get Proteins" tab.
-                </div>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="w-12">
-                        <Checkbox
-                          checked={selectedProteinIds.length === libraryProteins.length}
-                          onCheckedChange={(checked) => {
-                            if (checked) {
-                              setSelectedProteinIds(libraryProteins.map(p => p.id));
-                            } else {
-                              setSelectedProteinIds([]);
-                            }
-                          }}
-                        />
-                      </TableHead>
-                      <TableHead>Name</TableHead>
-                      <TableHead>PDB ID</TableHead>
-                      <TableHead>Method</TableHead>
-                      <TableHead>Resolution</TableHead>
-                      <TableHead>Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {libraryProteins.map((protein) => (
-                      <TableRow key={protein.id}>
-                        <TableCell>
-                          <Checkbox
-                            checked={selectedProteinIds.includes(protein.id)}
-                            onCheckedChange={(checked) => {
-                              if (checked) {
-                                setSelectedProteinIds([...selectedProteinIds, protein.id]);
-                              } else {
-                                setSelectedProteinIds(selectedProteinIds.filter(id => id !== protein.id));
-                              }
-                            }}
-                          />
-                        </TableCell>
-                        <TableCell className="font-medium">{protein.name}</TableCell>
-                        <TableCell className="font-mono">{protein.pdb_id}</TableCell>
-                        <TableCell>{protein.method}</TableCell>
-                        <TableCell>{protein.resolution ? `${protein.resolution} Å` : 'N/A'}</TableCell>
-                        <TableCell>
-                          <div className="flex space-x-2">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleDeleteProtein(protein.id)}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        <TabsContent value="prepare" className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center">
-                <Settings className="h-5 w-5 mr-2" />
-                Preparation Settings
-              </CardTitle>
+              <CardDescription>
+                Enter PDB ID to fetch protein sequence from RCSB database
+              </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="remove-water"
-                    checked={preparationSettings.remove_water}
-                    onCheckedChange={(checked) => 
-                      setPreparationSettings(prev => ({ 
-                        ...prev, 
-                        remove_water: checked === true 
-                      }))
-                    }
+                <div>
+                  <Label htmlFor="pdb-id">PDB ID</Label>
+                  <Input
+                    id="pdb-id"
+                    value={pdbId}
+                    onChange={(e) => setPdbId(e.target.value.toUpperCase())}
+                    placeholder="e.g., 1HTM, 3CL7"
+                    maxLength={4}
                   />
-                  <Label htmlFor="remove-water">Remove Water</Label>
                 </div>
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="add-hydrogens"
-                    checked={preparationSettings.add_hydrogens}
-                    onCheckedChange={(checked) => 
-                      setPreparationSettings(prev => ({ 
-                        ...prev, 
-                        add_hydrogens: checked === true 
-                      }))
-                    }
+                <div>
+                  <Label htmlFor="protein-name">Protein Name (Optional)</Label>
+                  <Input
+                    id="protein-name"
+                    value={proteinName}
+                    onChange={(e) => setProteinName(e.target.value)}
+                    placeholder="Custom protein name"
                   />
-                  <Label htmlFor="add-hydrogens">Add Hydrogens</Label>
                 </div>
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="assign-charges"
-                    checked={preparationSettings.assign_charges}
-                    onCheckedChange={(checked) => 
-                      setPreparationSettings(prev => ({ 
-                        ...prev, 
-                        assign_charges: checked === true 
-                      }))
-                    }
-                  />
-                  <Label htmlFor="assign-charges">Assign Charges</Label>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="remove-heteroatoms"
-                    checked={preparationSettings.remove_heteroatoms}
-                    onCheckedChange={(checked) => 
-                      setPreparationSettings(prev => ({ 
-                        ...prev, 
-                        remove_heteroatoms: checked === true 
-                      }))
-                    }
-                  />
-                  <Label htmlFor="remove-heteroatoms">Remove Heteroatoms</Label>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <Checkbox
-                    id="optimize-side-chains"
-                    checked={preparationSettings.optimize_side_chains}
-                    onCheckedChange={(checked) => 
-                      setPreparationSettings(prev => ({ 
-                        ...prev, 
-                        optimize_side_chains: checked === true 
-                      }))
-                    }
-                  />
-                  <Label htmlFor="optimize-side-chains">Optimize Side Chains</Label>
-                </div>
+              </div>
+              
+              <Button 
+                onClick={handlePdbFetch} 
+                disabled={isLoading || !pdbId.trim()}
+                className="w-full"
+              >
+                {isLoading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Fetching Protein...
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-4 w-4 mr-2" />
+                    Fetch Protein from PDB
+                  </>
+                )}
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
+            <CardHeader>
+              <CardTitle>Preparation Settings</CardTitle>
+              <CardDescription>
+                Configure protein preparation steps
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-center space-x-2">
+                <Switch
+                  id="remove-water"
+                  checked={preparationSettings.remove_water}
+                  onCheckedChange={(checked) =>
+                    setPreparationSettings({ ...preparationSettings, remove_water: checked })
+                  }
+                />
+                <Label htmlFor="remove-water">Remove Water Molecules</Label>
+              </div>
+              
+              <div className="flex items-center space-x-2">
+                <Switch
+                  id="add-hydrogens"
+                  checked={preparationSettings.add_hydrogens}
+                  onCheckedChange={(checked) =>
+                    setPreparationSettings({ ...preparationSettings, add_hydrogens: checked })
+                  }
+                />
+                <Label htmlFor="add-hydrogens">Add Hydrogens</Label>
+              </div>
+              
+              <div className="flex items-center space-x-2">
+                <Switch
+                  id="assign-charges"
+                  checked={preparationSettings.assign_charges}
+                  onCheckedChange={(checked) =>
+                    setPreparationSettings({ ...preparationSettings, assign_charges: checked })
+                  }
+                />
+                <Label htmlFor="assign-charges">Assign Charges</Label>
+              </div>
+              
+              <div className="flex items-center space-x-2">
+                <Switch
+                  id="remove-heteroatoms"
+                  checked={preparationSettings.remove_heteroatoms}
+                  onCheckedChange={(checked) =>
+                    setPreparationSettings({ ...preparationSettings, remove_heteroatoms: checked })
+                  }
+                />
+                <Label htmlFor="remove-heteroatoms">Remove Heteroatoms</Label>
+              </div>
+              
+              <div className="flex items-center space-x-2">
+                <Switch
+                  id="optimize-side-chains"
+                  checked={preparationSettings.optimize_side_chains}
+                  onCheckedChange={(checked) =>
+                    setPreparationSettings({ ...preparationSettings, optimize_side_chains: checked })
+                  }
+                />
+                <Label htmlFor="optimize-side-chains">Optimize Side Chains</Label>
               </div>
               
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -351,23 +290,16 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                     type="number"
                     step="0.1"
                     value={preparationSettings.ph}
-                    onChange={(e) => setPreparationSettings(prev => ({ 
-                      ...prev, 
-                      ph: parseFloat(e.target.value) || 7.4 
-                    }))}
+                    onChange={(e) =>
+                      setPreparationSettings({ ...preparationSettings, ph: parseFloat(e.target.value) })
+                    }
                   />
                 </div>
                 <div>
                   <Label htmlFor="output-format">Output Format</Label>
-                  <Select 
-                    value={preparationSettings.output_format} 
-                    onValueChange={(value) => setPreparationSettings(prev => ({ 
-                      ...prev, 
-                      output_format: value 
-                    }))}
-                  >
+                  <Select value={preparationSettings.output_format} onValueChange={(value) => setPreparationSettings({ ...preparationSettings, output_format: value as any })}>
                     <SelectTrigger>
-                      <SelectValue />
+                      <SelectValue placeholder="Select format" />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="pdbqt">PDBQT</SelectItem>
@@ -377,81 +309,167 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                   </Select>
                 </div>
               </div>
+            </CardContent>
+          </Card>
 
-              <Button 
-                onClick={handlePrepareProteins}
-                disabled={selectedProteinIds.length === 0}
-                className="w-full"
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
+            <CardHeader>
+              <CardTitle>Process Protein</CardTitle>
+              <CardDescription>
+                Start the protein preparation workflow
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-2">
+                <AlertCircle className="h-4 w-4 text-yellow-500 inline-block mr-1" />
+                <span className="text-sm text-yellow-700">
+                  Processing may take a few minutes depending on the protein size and settings.
+                </span>
+              </div>
+              <Button
+                disabled={isLoading}
+                className="w-full mt-4"
               >
-                Prepare {selectedProteinIds.length} Proteins
+                {isLoading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    Processing...
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-4 w-4 mr-2" />
+                    Start Processing
+                  </>
+                )}
               </Button>
             </CardContent>
           </Card>
         </TabsContent>
 
         <TabsContent value="ready" className="space-y-6">
-          <Card>
+          <Card className="border-0 bg-white/60 backdrop-blur-sm">
             <CardHeader>
-              <CardTitle>Ready for Docking</CardTitle>
+              <CardTitle className="flex items-center justify-between">
+                <span className="flex items-center">
+                  <CheckSquare className="h-5 w-5 mr-2 text-green-600" />
+                  Ready for Docking ({readyProteins.length})
+                </span>
+                <div className="flex items-center space-x-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleSelectAll}
+                  >
+                    {selectedAll ? (
+                      <>
+                        <Square className="h-4 w-4 mr-2" />
+                        Unselect All
+                      </>
+                    ) : (
+                      <>
+                        <CheckSquare className="h-4 w-4 mr-2" />
+                        Select All
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={handleDeleteSelected}
+                    disabled={!proteins.some(p => p.selected)}
+                  >
+                    <Trash2 className="h-4 w-4 mr-2" />
+                    Delete Selected
+                  </Button>
+                </div>
+              </CardTitle>
             </CardHeader>
             <CardContent>
               {readyProteins.length === 0 ? (
                 <div className="text-center py-8 text-gray-500">
-                  No proteins ready for docking. Prepare proteins from the "Prepare" tab.
+                  No proteins ready for docking yet. Process some proteins first.
                 </div>
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Name</TableHead>
-                      <TableHead>PDB ID</TableHead>
-                      <TableHead>Method</TableHead>
-                      <TableHead>Resolution</TableHead>
-                      <TableHead>Grid Status</TableHead>
-                      <TableHead>Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {readyProteins.map((protein) => (
-                      <TableRow key={protein.id}>
-                        <TableCell className="font-medium">{protein.name}</TableCell>
-                        <TableCell className="font-mono">{protein.pdb_id}</TableCell>
-                        <TableCell>{protein.method}</TableCell>
-                        <TableCell>{protein.resolution ? `${protein.resolution} Å` : 'N/A'}</TableCell>
-                        <TableCell>
-                          <Badge variant="outline">Not Set</Badge>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex space-x-2">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleViewProtein(protein)}
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleSetupGrid(protein.id)}
-                            >
-                              <Grid3X3 className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => {
-                                // Handle download
-                              }}
-                            >
-                              <Download className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <div className="overflow-x-auto">
+                  <table className="w-full">
+                    <thead>
+                      <tr className="border-b border-slate-200">
+                        <th className="text-left py-3 px-2 font-medium text-slate-600">Select</th>
+                        <th className="text-left py-3 px-2 font-medium text-slate-600">Protein</th>
+                        <th className="text-left py-3 px-2 font-medium text-slate-600">Sequence Length</th>
+                        <th className="text-left py-3 px-2 font-medium text-slate-600">Grid Setup</th>
+                        <th className="text-left py-3 px-2 font-medium text-slate-600">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {readyProteins.map((protein) => (
+                        <tr key={protein.id} className="border-b border-slate-100 hover:bg-teal-50/50">
+                          <td className="py-3 px-2">
+                            <Checkbox
+                              checked={protein.selected || false}
+                              onCheckedChange={(checked) => 
+                                handleSelectProtein(protein.id, checked as boolean)
+                              }
+                            />
+                          </td>
+                          <td className="py-3 px-2">
+                            <div>
+                              <p className="font-medium text-slate-800">{protein.name}</p>
+                              <p className="text-sm text-slate-500">PDB: {protein.pdb_id}</p>
+                            </div>
+                          </td>
+                          <td className="py-3 px-2 text-slate-700">
+                            {protein.sequence ? `${protein.sequence.length} AA` : 'N/A'}
+                          </td>
+                          <td className="py-3 px-2">
+                            {protein.grid_settings ? (
+                              <Badge className="bg-green-100 text-green-700">
+                                {protein.grid_settings.auto_grid ? 'Auto' : 'Manual'}
+                              </Badge>
+                            ) : (
+                              <Badge className="bg-gray-100 text-gray-700">Not Set</Badge>
+                            )}
+                          </td>
+                          <td className="py-3 px-2">
+                            <div className="flex space-x-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 w-8 p-0"
+                                onClick={() => setViewer3DModal({ open: true, protein })}
+                              >
+                                <Eye className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 w-8 p-0"
+                              >
+                                <Download className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 w-8 p-0"
+                                onClick={() => setGridModal({ open: true, protein })}
+                              >
+                                <Grid3X3 className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 w-8 p-0 text-red-600 hover:text-red-700"
+                                onClick={() => deleteProtein.mutate(protein.id)}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </CardContent>
           </Card>
@@ -459,12 +477,24 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
       </Tabs>
 
       <Viewer3DModal
-        isOpen={viewer3DOpen}
-        onClose={() => setViewer3DOpen(false)}
-        structureType="protein"
-        itemId={selectedProteinForView?.id || ''}
-        itemName={selectedProteinForView?.name || ''}
-        structureData={selectedProteinForView?.fasta_sequence}
+        open={viewer3DModal.open}
+        onOpenChange={(open) => setViewer3DModal({ open })}
+        data={viewer3DModal.protein}
+        type="protein"
+      />
+
+      <GridSetupModal
+        open={gridModal.open}
+        onOpenChange={(open) => setGridModal({ open })}
+        protein={gridModal.protein}
+        onSave={(gridSettings) => {
+          if (gridModal.protein) {
+            updateProtein.mutate({
+              id: gridModal.protein.id,
+              data: { grid_settings: gridSettings }
+            });
+          }
+        }}
       />
     </div>
   );
