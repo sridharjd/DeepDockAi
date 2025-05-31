@@ -22,14 +22,25 @@ const GridSetupModal: React.FC<GridSetupModalProps> = ({
   protein,
   onSave
 }) => {
+  // Provide default values if grid_settings is undefined
+  const defaultGridSettings = {
+    auto_grid: true,
+    center_x: 0,
+    center_y: 0,
+    center_z: 0,
+    size_x: 20,
+    size_y: 20,
+    size_z: 20,
+  };
+
   const [gridSettings, setGridSettings] = useState({
-    auto_grid: protein.grid_settings?.auto_grid ?? true,
-    center_x: protein.grid_settings?.center_x ?? 0,
-    center_y: protein.grid_settings?.center_y ?? 0,
-    center_z: protein.grid_settings?.center_z ?? 0,
-    size_x: protein.grid_settings?.size_x ?? 20,
-    size_y: protein.grid_settings?.size_y ?? 20,
-    size_z: protein.grid_settings?.size_z ?? 20,
+    auto_grid: protein?.grid_settings?.auto_grid ?? defaultGridSettings.auto_grid,
+    center_x: protein?.grid_settings?.center_x ?? defaultGridSettings.center_x,
+    center_y: protein?.grid_settings?.center_y ?? defaultGridSettings.center_y,
+    center_z: protein?.grid_settings?.center_z ?? defaultGridSettings.center_z,
+    size_x: protein?.grid_settings?.size_x ?? defaultGridSettings.size_x,
+    size_y: protein?.grid_settings?.size_y ?? defaultGridSettings.size_y,
+    size_z: protein?.grid_settings?.size_z ?? defaultGridSettings.size_z,
   });
 
   const handleSave = () => {
@@ -43,7 +54,7 @@ const GridSetupModal: React.FC<GridSetupModalProps> = ({
         <DialogHeader>
           <DialogTitle className="flex items-center">
             <Grid3X3 className="h-5 w-5 mr-2 text-blue-600" />
-            Grid Setup - {protein.name}
+            Grid Setup - {protein?.name || 'Protein'}
           </DialogTitle>
         </DialogHeader>
 
