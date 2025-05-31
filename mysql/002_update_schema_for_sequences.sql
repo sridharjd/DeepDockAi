@@ -20,4 +20,10 @@ ADD COLUMN IF NOT EXISTS description TEXT;
 -- Add indexes for better performance
 CREATE INDEX IF NOT EXISTS idx_proteins_selected ON proteins(selected);
 CREATE INDEX IF NOT EXISTS idx_ligands_selected ON ligands(selected);
-CREATE INDEX IF NOT EXISTS idx_proteins_grid ON proteins(grid_settings(255));
+CREATE INDEX IF NOT EXISTS idx_proteins_grid ON proteins((CAST(grid_settings AS CHAR(255))));
+
+-- Update existing records to have default values
+UPDATE proteins SET selected = FALSE WHERE selected IS NULL;
+UPDATE ligands SET selected = FALSE WHERE selected IS NULL;
+UPDATE proteins SET grid_settings = '{}' WHERE grid_settings IS NULL;
+UPDATE ligands SET preparation_settings = '{}' WHERE preparation_settings IS NULL;
