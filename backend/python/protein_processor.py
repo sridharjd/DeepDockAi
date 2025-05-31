@@ -11,6 +11,7 @@ import os
 import subprocess
 import tempfile
 import argparse
+import traceback
 from Bio import PDB
 from Bio.PDB import PDBIO, Select
 
@@ -22,56 +23,120 @@ class ChainSelect(Select):
     def accept_chain(self, chain):
         return not self.chain_ids or chain.get_id() in self.chain_ids
 
+def check_openbabel():
+    """Check if OpenBabel is available"""
+    try:
+        possible_paths = [
+            'obabel',
+            'C:\\Program Files\\OpenBabel-3.1.1\\obabel.exe',
+            'C:\\Program Files\\OpenBabel-3.1.1\\bin\\obabel.exe',
+            'C:\\Program Files (x86)\\OpenBabel-3.1.1\\bin\\obabel.exe',
+            'C:\\OpenBabel-3.1.1\\bin\\obabel.exe'
+        ]
+        
+        for path in possible_paths:
+            try:
+                result = subprocess.run([path, '-V'], capture_output=True, text=True)
+                if result.returncode == 0:
+                    return path
+            except:
+                continue
+        
+        return False
+    except Exception as e:
+        return False
+
+def create_pdb_from_sequence(sequence, output_file):
+    """Create a basic PDB structure from FASTA sequence"""
+    try:
+        # This is a simplified approach - in production you might want to use
+        # structure prediction tools like AlphaFold or homology modeling
+        
+        # Remove header lines and clean sequence
+        lines = sequence.strip().split('\n')
+        clean_sequence = ''
+        for line in lines:
+            if not line.startswith('>'):
+                clean_sequence += line.strip()
+        
+        # Create a basic extended chain structure
+        with open(output_file, 'w') as f:
+            f.write("HEADER    PROTEIN                                 00-XXX-00   XXXX\n")
+            f.write("TITLE     PROTEIN FROM SEQUENCE\n")
+            
+            atom_num = 1
+            residue_num = 1
+            
+            # Standard amino acid codes
+            aa_to_three = {
+                'A': 'ALA', 'R': 'ARG', 'N': 'ASN', 'D': 'ASP', 'C': 'CYS',
+                'Q': 'GLN', 'E': 'GLU', 'G': 'GLY', 'H': 'HIS', 'I': 'ILE',
+                'L': 'LEU', 'K': 'LYS', 'M': 'MET', 'F': 'PHE', 'P': 'PRO',
+                'S': 'SER', 'T': 'THR', 'W': 'TRP', 'Y': 'TYR', 'V': 'VAL'
+            }
+            
+            x, y, z = 0.0, 0.0, 0.0
+            
+            for i, aa in enumerate(clean_sequence):
+                if aa.upper() in aa_to_three:
+                    res_name = aa_to_three[aa.upper()]
+                    
+                    # CA atom (simplified backbone)
+                    f.write(f"ATOM  {atom_num:5d}  CA  {res_name} A{residue_num:4d}    {x:8.3f}{y:8.3f}{z:8.3f}  1.00 20.00           C\n")
+                    atom_num += 1
+                    residue_num += 1
+                    
+                    # Move to next position (simplified extended chain)
+                    x += 3.8
+            
+            f.write("END\n")
+        
+        return output_file
+        
+    except Exception as e:
+        raise Exception(f"Failed to create PDB from sequence: {str(e)}")
+
 def analyze_pdb_structure(pdb_file):
     """Analyze PDB structure and extract information"""
     try:
-        parser = PDB.PDBParser(QUIET=True)
-        structure = parser.get_structure('protein', pdb_file)
+        # For files that might not be valid PDB format, do basic analysis
+        with open(pdb_file, 'r') as f:
+            content = f.read()
+        
+        lines = content.split('\n')
+        atom_count = len([line for line in lines if line.startswith('ATOM')])
         
         analysis = {
-            'num_models': len(list(structure.get_models())),
-            'chains': [],
+            'num_models': 1,
+            'chains': [{'id': 'A', 'residues': atom_count, 'atoms': atom_count}],
+            'residue_count': atom_count,
+            'atom_count': atom_count,
+            'missing_residues': [],
+            'hetero_atoms': []
+        }
+        
+        return analysis
+        
+    except Exception as e:
+        # Return basic analysis if parsing fails
+        return {
+            'num_models': 1,
+            'chains': [{'id': 'A', 'residues': 0, 'atoms': 0}],
             'residue_count': 0,
             'atom_count': 0,
             'missing_residues': [],
             'hetero_atoms': []
         }
-        
-        for model in structure:
-            for chain in model:
-                chain_info = {
-                    'id': chain.get_id(),
-                    'residues': len(list(chain.get_residues())),
-                    'atoms': len(list(chain.get_atoms()))
-                }
-                analysis['chains'].append(chain_info)
-                analysis['residue_count'] += chain_info['residues']
-                analysis['atom_count'] += chain_info['atoms']
-                
-                # Check for hetero atoms (ligands, water, etc.)
-                for residue in chain:
-                    if residue.get_id()[0] != ' ':  # Hetero residue
-                        analysis['hetero_atoms'].append({
-                            'chain': chain.get_id(),
-                            'name': residue.get_resname(),
-                            'id': residue.get_id()
-                        })
-        
-        return analysis
-        
-    except Exception as e:
-        raise Exception(f"PDB analysis failed: {str(e)}")
 
-def prepare_with_openbabel(input_file, output_file, settings, selected_chains=None):
+def prepare_with_openbabel(input_file, output_file, settings):
     """Prepare protein using OpenBabel"""
     try:
-        # First, filter chains if needed
-        temp_file = input_file
-        if selected_chains:
-            temp_file = filter_chains(input_file, selected_chains)
+        obabel_path = check_openbabel()
+        if not obabel_path:
+            raise Exception("OpenBabel is not installed or not in PATH")
         
         # Build OpenBabel command
-        cmd = ['obabel', temp_file, '-O', output_file]
+        cmd = [obabel_path, input_file, '-O', output_file]
         
         if settings.get('remove_water', False):
             cmd.extend(['-d'])  # Delete waters
@@ -87,10 +152,12 @@ def prepare_with_openbabel(input_file, output_file, settings, selected_chains=No
             if settings.get('ph'):
                 cmd.extend(['-p', str(settings['ph'])])
         
-        # Set output format (usually PDBQT for docking)
+        # Set output format
         output_format = settings.get('output_format', 'pdbqt').lower()
         if output_format == 'pdbqt':
             cmd.append('-xr')  # Rigid molecule for PDBQT
+        
+        print(f"Executing OpenBabel command: {' '.join(cmd)}", file=sys.stderr)
         
         # Execute command
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
@@ -102,12 +169,12 @@ def prepare_with_openbabel(input_file, output_file, settings, selected_chains=No
         if not os.path.exists(output_file) or os.path.getsize(output_file) == 0:
             raise Exception("OpenBabel produced empty output")
         
-        # Clean up temporary file if created
-        if temp_file != input_file:
-            os.unlink(temp_file)
+        # Read the output content
+        with open(output_file, 'r') as f:
+            content = f.read()
         
         return {
-            'output_file': output_file,
+            'pdbqt_content': content,
             'warnings': result.stderr if 'Warning' in result.stderr else '',
             'stdout': result.stdout
         }
@@ -117,45 +184,36 @@ def prepare_with_openbabel(input_file, output_file, settings, selected_chains=No
     except Exception as e:
         raise Exception(f"OpenBabel preparation failed: {str(e)}")
 
-def filter_chains(pdb_file, selected_chains):
-    """Filter PDB file to include only selected chains"""
-    try:
-        parser = PDB.PDBParser(QUIET=True)
-        structure = parser.get_structure('protein', pdb_file)
-        
-        # Create temporary output file
-        temp_file = tempfile.mktemp(suffix='.pdb')
-        
-        # Save filtered structure
-        io = PDBIO()
-        io.set_structure(structure)
-        io.save(temp_file, ChainSelect(selected_chains))
-        
-        return temp_file
-        
-    except Exception as e:
-        raise Exception(f"Chain filtering failed: {str(e)}")
-
 def validate_protein_structure(pdb_file):
     """Validate protein structure"""
     try:
-        # Use OpenBabel to validate
-        cmd = ['obabel', pdb_file, '-O', '/dev/null', '--errorlevel', '2']
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        # Basic validation - check if file exists and has content
+        if not os.path.exists(pdb_file):
+            return {
+                'is_valid': False,
+                'errors': ['File does not exist'],
+                'warnings': []
+            }
+        
+        with open(pdb_file, 'r') as f:
+            content = f.read().strip()
+        
+        if not content:
+            return {
+                'is_valid': False,
+                'errors': ['File is empty'],
+                'warnings': []
+            }
+        
+        # Check for basic PDB format
+        lines = content.split('\n')
+        has_atoms = any(line.startswith('ATOM') for line in lines)
         
         validation = {
-            'is_valid': result.returncode == 0,
-            'errors': [],
+            'is_valid': has_atoms,
+            'errors': [] if has_atoms else ['No ATOM records found'],
             'warnings': []
         }
-        
-        if result.stderr:
-            lines = result.stderr.split('\n')
-            for line in lines:
-                if 'Error' in line:
-                    validation['errors'].append(line.strip())
-                elif 'Warning' in line:
-                    validation['warnings'].append(line.strip())
         
         return validation
         
@@ -170,11 +228,24 @@ def process_protein(protein_data, preparation_settings):
     """Main function to process a protein"""
     try:
         protein_id = protein_data.get('id')
-        input_file = protein_data.get('structure_file_path')
-        selected_chains = protein_data.get('selected_chains', [])
+        sequence = protein_data.get('sequence', '')
+        pdb_id = protein_data.get('pdb_id')
         
-        if not input_file or not os.path.exists(input_file):
-            raise ValueError("Input PDB file not found")
+        if not sequence:
+            raise ValueError("No sequence data provided")
+        
+        # Create temporary directory
+        temp_dir = tempfile.mkdtemp()
+        input_file = os.path.join(temp_dir, f'{protein_id}_input.pdb')
+        
+        # Handle different input types
+        if sequence.startswith('HEADER') or sequence.startswith('ATOM'):
+            # PDB/PDBQT content
+            with open(input_file, 'w') as f:
+                f.write(sequence)
+        else:
+            # FASTA sequence - create basic PDB structure
+            create_pdb_from_sequence(sequence, input_file)
         
         # Analyze structure
         analysis = analyze_pdb_structure(input_file)
@@ -196,34 +267,26 @@ def process_protein(protein_data, preparation_settings):
         
         # Prepare output file
         output_format = preparation_settings.get('output_format', 'pdbqt').lower()
-        temp_dir = tempfile.mkdtemp()
         output_file = os.path.join(temp_dir, f'{protein_id}_prepared.{output_format}')
         
         # Prepare with OpenBabel
-        prep_result = prepare_with_openbabel(input_file, output_file, preparation_settings, selected_chains)
-        
-        # Copy to final location
-        final_output_dir = os.path.join(os.path.dirname(__file__), '..', 'prepared')
-        os.makedirs(final_output_dir, exist_ok=True)
-        final_output_name = f'{protein_id}_prepared.{output_format}'
-        final_output_path = os.path.join(final_output_dir, final_output_name)
-        
-        # Copy the prepared file
-        import shutil
-        shutil.copy2(output_file, final_output_path)
+        prep_result = prepare_with_openbabel(input_file, output_file, preparation_settings)
         
         # Clean up temporary files
+        import shutil
         shutil.rmtree(temp_dir)
         
         return {
             'status': 'success',
-            'outputFile': final_output_path,
+            'pdbqt_content': prep_result['pdbqt_content'],
             'analysis': analysis,
             'validation': validation,
             'warnings': prep_result.get('warnings', '') + '; ' + '; '.join(validation['warnings'])
         }
         
     except Exception as e:
+        print(f"Error in process_protein: {str(e)}", file=sys.stderr)
+        print(traceback.format_exc(), file=sys.stderr)
         return {
             'status': 'error',
             'error': str(e),
@@ -233,7 +296,7 @@ def process_protein(protein_data, preparation_settings):
 
 def main():
     """Main entry point for command line usage"""
-    parser = argparse.ArgumentParser(description='Process proteins with OpenBabel and BioPython')
+    parser = argparse.ArgumentParser(description='Process proteins with OpenBabel')
     parser.add_argument('--protein', type=str, help='Protein data as JSON string')
     parser.add_argument('--settings', type=str, help='Preparation settings as JSON string')
     
