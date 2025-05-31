@@ -1,4 +1,3 @@
-
 // useLigands.ts
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api';
@@ -147,34 +146,18 @@ export const useProcessLigands = () => {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   
-  return useMutation({
-    mutationFn: ({ ligand_ids, filters, preparation_settings }: { 
-      ligand_ids: string[]; 
-      filters?: any;
-      preparation_settings?: any;
-    }) => {
-      return apiClient.request('/ligands/process', {
-        method: 'POST',
-        body: JSON.stringify({ ligand_ids, filters, preparation_settings }),
-      });
+  return useMutation<{ results: any[]; errors: any[] }, Error, { ligand_ids: string[]; preparation_settings: any }>({
+    mutationFn: ({ ligand_ids, preparation_settings }) => {
+      return apiClient.processLigands({ ligand_ids, preparation_settings });
     },
-    onSuccess: (data: any) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ligands'] });
       toast({
         title: "Success",
-        description: `Processing started for ${data.results.length} ligands`,
+        description: "Ligands processed successfully",
       });
-      if (data.errors.length > 0) {
-        data.errors.forEach((error: any) => {
-          toast({
-            variant: "destructive",
-            title: "Processing Error",
-            description: `Failed to process ligand ${error.ligand_id}: ${error.error}`,
-          });
-        });
-      }
     },
-    onError: (error: Error) => {
+    onError: (error) => {
       toast({
         variant: "destructive",
         title: "Error",

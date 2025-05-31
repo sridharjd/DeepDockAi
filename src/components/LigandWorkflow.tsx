@@ -10,7 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Trash2, Download, Search, Upload, Plus, Eye, Settings, Play } from 'lucide-react';
-import { useLigands, useCreateLigand, useUpdateLigand, useDeleteLigand, useFetchFromPubChem } from '@/hooks/useLigands';
+import { useLigands, useCreateLigand, useUpdateLigand, useDeleteLigand, useFetchFromPubChem, useProcessLigands } from '@/hooks/useLigands';
 import { useToast } from '@/hooks/use-toast';
 import Papa from 'papaparse';
 import Viewer3DModal from './Viewer3DModal';
@@ -22,6 +22,7 @@ const LigandWorkflow = () => {
   const updateLigandMutation = useUpdateLigand();
   const deleteLigandMutation = useDeleteLigand();
   const fetchFromPubChemMutation = useFetchFromPubChem();
+  const processLigandsMutation = useProcessLigands();
   const { toast } = useToast();
 
   const [inputMethod, setInputMethod] = useState<'pubchem' | 'smiles' | 'csv' | 'upload'>('pubchem');
@@ -32,7 +33,16 @@ const LigandWorkflow = () => {
   const [isViewerOpen, setIsViewerOpen] = useState(false);
   const [selectedLigandForViewer, setSelectedLigandForViewer] = useState<any>(null);
   const [isJobFormOpen, setIsJobFormOpen] = useState(false);
-  const [selectedLigands, setSelectedLigands] = useState<string[]>([]);
+  const [selectedLigandIds, setSelectedLigandIds] = useState<string[]>([]);
+  const [preparationSettings, setPreparationSettings] = useState({
+    calculate_properties: true,
+    generate_conformers: true,
+    optimize_geometry: true,
+    assign_charges: true,
+    ph: 7.4,
+    max_conformers: 10,
+    output_format: 'PDBQT',
+  });
 
   const handleCreateLigand = useCallback(async () => {
     try {
@@ -111,7 +121,7 @@ const LigandWorkflow = () => {
   const handleSelectAll = useCallback((checked: boolean) => {
     if (checked) {
       const readyLigands = ligands.filter(l => l.preparation_status === 'completed');
-      setSelectedLigands(readyLigands.map(l => l.id));
+      setSelectedLigandIds(readyLigands.map(l => l.id));
       
       // Update all ready ligands to selected state
       readyLigands.forEach(ligand => {
@@ -121,7 +131,7 @@ const LigandWorkflow = () => {
         });
       });
     } else {
-      setSelectedLigands([]);
+      setSelectedLigandIds([]);
       // Update all ligands to unselected state
       ligands.forEach(ligand => {
         if (ligand.selected) {
@@ -135,24 +145,35 @@ const LigandWorkflow = () => {
   }, [ligands, updateLigandMutation]);
 
   const handleSelectLigand = useCallback((ligandId: string, checked: boolean) => {
+    console.log('Selecting ligand:', { ligandId, checked });
+    console.log('Current selected ligands:', selectedLigandIds);
+    
     updateLigandMutation.mutate({
       id: ligandId,
       data: { selected: checked }
     });
     
     if (checked) {
-      setSelectedLigands(prev => [...prev, ligandId]);
+      setSelectedLigandIds(prev => {
+        const newIds = [...prev, ligandId];
+        console.log('New selected ligands:', newIds);
+        return newIds;
+      });
     } else {
-      setSelectedLigands(prev => prev.filter(id => id !== ligandId));
+      setSelectedLigandIds(prev => {
+        const newIds = prev.filter(id => id !== ligandId);
+        console.log('New selected ligands:', newIds);
+        return newIds;
+      });
     }
   }, [updateLigandMutation]);
 
   const handleDeleteSelected = useCallback(() => {
-    selectedLigands.forEach(id => {
+    selectedLigandIds.forEach(id => {
       deleteLigandMutation.mutate(id);
     });
-    setSelectedLigands([]);
-  }, [selectedLigands, deleteLigandMutation]);
+    setSelectedLigandIds([]);
+  }, [selectedLigandIds, deleteLigandMutation]);
 
   const handleView3D = useCallback((ligand: any) => {
     setSelectedLigandForViewer(ligand);
@@ -175,13 +196,73 @@ const LigandWorkflow = () => {
   }, []);
 
   const readyLigands = ligands.filter(l => l.preparation_status === 'completed');
-  const selectedCount = readyLigands.filter(l => l.selected).length;
+  const selectedCount = selectedLigandIds.length;
+
+  const handlePrepareLigands = async () => {
+    if (selectedLigandIds.length === 0) {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "Please select ligands to prepare",
+      });
+      return;
+    }
+    try {
+      console.log('Preparing ligands:', selectedLigandIds);
+      console.log('Preparation settings:', preparationSettings);
+      console.log('Available ligands:', ligands);
+      
+      // Check if selected ligands exist in the available ligands
+      const missingLigands = selectedLigandIds.filter(id => 
+        !ligands.some(ligand => ligand.id === id)
+      );
+      
+      if (missingLigands.length > 0) {
+        console.error('Selected ligands not found in available ligands:', missingLigands);
+        toast({
+          variant: "destructive",
+          title: "Error",
+          description: "Some selected ligands were not found. Please refresh the page and try again.",
+        });
+        return;
+      }
+
+      // Check if ligands are already processed
+      const alreadyProcessed = selectedLigandIds.filter(id => {
+        const ligand = ligands.find(l => l.id === id);
+        return ligand?.preparation_status === 'completed';
+      });
+
+      if (alreadyProcessed.length > 0) {
+        toast({
+          variant: "destructive",
+          title: "Error",
+          description: "Some selected ligands are already processed. Please select only unprocessed ligands.",
+        });
+        return;
+      }
+      
+      await processLigandsMutation.mutateAsync({
+        ligand_ids: selectedLigandIds,
+        preparation_settings: preparationSettings
+      });
+      setSelectedLigandIds([]);
+    } catch (error) {
+      console.error('Ligand preparation error:', error);
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: error.message || "Failed to prepare ligands",
+      });
+    }
+  };
 
   return (
     <div className="space-y-6">
       <Tabs defaultValue="input" className="w-full">
-        <TabsList className="grid w-full grid-cols-2">
+        <TabsList className="grid w-full grid-cols-3">
           <TabsTrigger value="input">Ligand Input</TabsTrigger>
+          <TabsTrigger value="prepare">Prepare</TabsTrigger>
           <TabsTrigger value="ready">Ready for Docking ({readyLigands.length})</TabsTrigger>
         </TabsList>
 
@@ -318,6 +399,18 @@ const LigandWorkflow = () => {
                 <Table>
                   <TableHeader>
                     <TableRow>
+                      <TableHead>
+                        <Checkbox
+                          checked={selectedLigandIds.length === ligands.length && ligands.length > 0}
+                          onCheckedChange={(checked) => {
+                            if (checked) {
+                              setSelectedLigandIds(ligands.map(l => l.id));
+                            } else {
+                              setSelectedLigandIds([]);
+                            }
+                          }}
+                        />
+                      </TableHead>
                       <TableHead>Name</TableHead>
                       <TableHead>Source</TableHead>
                       <TableHead>Status</TableHead>
@@ -328,6 +421,18 @@ const LigandWorkflow = () => {
                   <TableBody>
                     {ligands.map((ligand) => (
                       <TableRow key={ligand.id}>
+                        <TableCell>
+                          <Checkbox
+                            checked={selectedLigandIds.includes(ligand.id)}
+                            onCheckedChange={(checked) => {
+                              if (checked) {
+                                setSelectedLigandIds(prev => [...prev, ligand.id]);
+                              } else {
+                                setSelectedLigandIds(prev => prev.filter(id => id !== ligand.id));
+                              }
+                            }}
+                          />
+                        </TableCell>
                         <TableCell className="font-medium">{ligand.name}</TableCell>
                         <TableCell>
                           {ligand.pubchem_id ? `PubChem: ${ligand.pubchem_id}` : 'SMILES'}
@@ -361,6 +466,104 @@ const LigandWorkflow = () => {
                   </TableBody>
                 </Table>
               )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="prepare" className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Preparation Settings</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="flex items-center space-x-2">
+                  <Checkbox
+                    id="calc-props"
+                    checked={preparationSettings.calculate_properties}
+                    onCheckedChange={(checked) => 
+                      setPreparationSettings(prev => ({ 
+                        ...prev, 
+                        calculate_properties: checked === true 
+                      }))
+                    }
+                  />
+                  <Label htmlFor="calc-props">Calculate Properties</Label>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <Checkbox
+                    id="gen-conf"
+                    checked={preparationSettings.generate_conformers}
+                    onCheckedChange={(checked) => 
+                      setPreparationSettings(prev => ({ 
+                        ...prev, 
+                        generate_conformers: checked === true 
+                      }))
+                    }
+                  />
+                  <Label htmlFor="gen-conf">Generate Conformers</Label>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <Checkbox
+                    id="opt-geom"
+                    checked={preparationSettings.optimize_geometry}
+                    onCheckedChange={(checked) => 
+                      setPreparationSettings(prev => ({ 
+                        ...prev, 
+                        optimize_geometry: checked === true 
+                      }))
+                    }
+                  />
+                  <Label htmlFor="opt-geom">Optimize Geometry</Label>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <Checkbox
+                    id="assign-charges"
+                    checked={preparationSettings.assign_charges}
+                    onCheckedChange={(checked) => 
+                      setPreparationSettings(prev => ({ 
+                        ...prev, 
+                        assign_charges: checked === true 
+                      }))
+                    }
+                  />
+                  <Label htmlFor="assign-charges">Assign Charges</Label>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <Label htmlFor="ph">pH</Label>
+                  <Input
+                    id="ph"
+                    type="number"
+                    step="0.1"
+                    value={preparationSettings.ph}
+                    onChange={(e) => setPreparationSettings(prev => ({ 
+                      ...prev, 
+                      ph: parseFloat(e.target.value) || 7.4 
+                    }))}
+                  />
+                </div>
+                <div>
+                  <Label htmlFor="max-conf">Max Conformers</Label>
+                  <Input
+                    id="max-conf"
+                    type="number"
+                    value={preparationSettings.max_conformers}
+                    onChange={(e) => setPreparationSettings(prev => ({ 
+                      ...prev, 
+                      max_conformers: parseInt(e.target.value) || 10 
+                    }))}
+                  />
+                </div>
+              </div>
+              <Button 
+                onClick={handlePrepareLigands}
+                disabled={selectedLigandIds.length === 0 || processLigandsMutation.isPending}
+                className="w-full"
+              >
+                {processLigandsMutation.isPending ? 'Preparing...' : `Prepare ${selectedLigandIds.length} Ligands`}
+              </Button>
             </CardContent>
           </Card>
         </TabsContent>
@@ -420,14 +623,20 @@ const LigandWorkflow = () => {
                       <TableRow key={ligand.id}>
                         <TableCell>
                           <Checkbox
-                            checked={ligand.selected || false}
-                            onCheckedChange={(checked) => handleSelectLigand(ligand.id, checked as boolean)}
+                            checked={selectedLigandIds.includes(ligand.id)}
+                            onCheckedChange={(checked) => {
+                              if (checked) {
+                                setSelectedLigandIds(prev => [...prev, ligand.id]);
+                              } else {
+                                setSelectedLigandIds(prev => prev.filter(id => id !== ligand.id));
+                              }
+                            }}
                           />
                         </TableCell>
                         <TableCell className="font-medium">{ligand.name}</TableCell>
                         <TableCell>{ligand.molecular_formula || 'N/A'}</TableCell>
-                        <TableCell>{ligand.molecular_weight?.toFixed(1) || 'N/A'}</TableCell>
-                        <TableCell>{ligand.logp?.toFixed(1) || 'N/A'}</TableCell>
+                        <TableCell>{ligand.molecular_weight != null && !isNaN(Number(ligand.molecular_weight)) && <div>MW: {Number(ligand.molecular_weight).toFixed(2)}</div>}</TableCell>
+                        <TableCell>{ligand.logp != null && !isNaN(Number(ligand.logp)) && <div>LogP: {Number(ligand.logp).toFixed(2)}</div>}</TableCell>
                         <TableCell>
                           <Badge variant={ligand.lipinski_compliant ? 'default' : 'destructive'}>
                             {ligand.lipinski_compliant ? 'Pass' : 'Fail'}
@@ -468,7 +677,7 @@ const LigandWorkflow = () => {
         open={isJobFormOpen}
         onOpenChange={setIsJobFormOpen}
         selectedProteins={[]}
-        selectedLigands={selectedLigands}
+        selectedLigands={selectedLigandIds}
       />
     </div>
   );

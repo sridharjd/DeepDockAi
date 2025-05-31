@@ -13,6 +13,7 @@ from rdkit.Chem import AllChem
 import subprocess
 import tempfile
 import argparse
+import traceback
 
 def validate_smiles(smiles):
     """Validate SMILES string using RDKit"""
@@ -76,11 +77,44 @@ def generate_3d_conformer(smiles, output_file):
     except Exception as e:
         raise Exception(f"3D conformer generation failed: {str(e)}")
 
+def check_openbabel():
+    """Check if OpenBabel is available"""
+    try:
+        # Try to find OpenBabel in common installation locations
+        possible_paths = [
+            'obabel',  # Try PATH first
+            'C:\\Program Files\\OpenBabel-3.1.1\\obabel.exe',  # User provided path
+            'C:\\Program Files\\OpenBabel-3.1.1\\bin\\obabel.exe',
+            'C:\\Program Files (x86)\\OpenBabel-3.1.1\\bin\\obabel.exe',
+            'C:\\OpenBabel-3.1.1\\bin\\obabel.exe'
+        ]
+        
+        for path in possible_paths:
+            try:
+                print(f"Trying OpenBabel path: {path}", file=sys.stderr)
+                result = subprocess.run([path, '-V'], capture_output=True, text=True)
+                print(f"Result for {path}: returncode={result.returncode}, stdout={result.stdout}, stderr={result.stderr}", file=sys.stderr)
+                if result.returncode == 0:
+                    print(f"Found OpenBabel at: {path}", file=sys.stderr)
+                    return path
+            except Exception as e:
+                print(f"Exception when trying {path}: {e}", file=sys.stderr)
+                continue
+        
+        return False
+    except Exception as e:
+        print(f"Error checking OpenBabel: {str(e)}", file=sys.stderr)
+        return False
+
 def prepare_with_openbabel(input_file, output_file, settings):
     """Prepare ligand using OpenBabel"""
     try:
+        obabel_path = check_openbabel()
+        if not obabel_path:
+            raise Exception("OpenBabel is not installed or not in PATH. Please install OpenBabel and ensure it's in your system PATH.")
+            
         # Build OpenBabel command
-        cmd = ['obabel', input_file, '-O', output_file]
+        cmd = [obabel_path, input_file, '-O', output_file]
         
         if settings.get('remove_water', False):
             cmd.extend(['--delete', 'water'])
@@ -101,18 +135,27 @@ def prepare_with_openbabel(input_file, output_file, settings):
         if output_format == 'pdbqt':
             cmd.append('-f')
         
+        print(f"Executing OpenBabel command: {' '.join(cmd)}", file=sys.stderr)
+        
         # Execute command
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         
         if result.returncode != 0:
+            print(f"OpenBabel stderr: {result.stderr}", file=sys.stderr)
             raise Exception(f"OpenBabel failed: {result.stderr}")
         
-        # Check if output file was created
-        if not os.path.exists(output_file) or os.path.getsize(output_file) == 0:
+        # Read the output file content
+        if not os.path.exists(output_file):
+            raise Exception("OpenBabel did not create output file")
+            
+        with open(output_file, 'r') as f:
+            pdbqt_content = f.read()
+            
+        if not pdbqt_content:
             raise Exception("OpenBabel produced empty output")
         
         return {
-            'output_file': output_file,
+            'pdbqt_content': pdbqt_content,
             'warnings': result.stderr if 'Warning' in result.stderr else '',
             'stdout': result.stdout
         }
@@ -147,46 +190,42 @@ def process_ligand(ligand_data, preparation_settings):
                 'warnings': ''
             }
         
+        # Check if OpenBabel is available
+        if not check_openbabel():
+            return {
+                'status': 'error',
+                'error': 'OpenBabel is not installed or not in PATH. Please install OpenBabel and ensure it\'s in your system PATH.',
+                'properties': properties
+            }
+        
         # Create temporary files
         temp_dir = tempfile.mkdtemp()
         sdf_file = os.path.join(temp_dir, f'{ligand_id}_input.sdf')
+        output_file = os.path.join(temp_dir, f'{ligand_id}_prepared.pdbqt')
         
-        # Generate 3D structure
-        generate_3d_conformer(smiles, sdf_file)
-        
-        # Prepare output file
-        output_format = preparation_settings.get('output_format', 'pdbqt').lower()
-        output_file = os.path.join(temp_dir, f'{ligand_id}_prepared.{output_format}')
-        
-        # Prepare with OpenBabel
-        prep_result = prepare_with_openbabel(sdf_file, output_file, preparation_settings)
-        
-        # Copy to final location
-        final_output_dir = os.path.join(os.path.dirname(__file__), '..', 'files')
-        os.makedirs(final_output_dir, exist_ok=True)
-        final_output_name = f'{ligand_id}_prepared.{output_format}'
-        final_output_path = os.path.join(final_output_dir, final_output_name)
-        
-        # Copy the prepared file
-        import shutil
-        shutil.copy2(output_file, final_output_path)
-        
-        # Clean up temporary files
-        import shutil
-        shutil.rmtree(temp_dir)
-        
-        return {
-            'status': 'success',
-            'outputFile': final_output_name,
-            'properties': properties,
-            'warnings': prep_result.get('warnings', '')
-        }
+        try:
+            # Generate 3D structure
+            generate_3d_conformer(smiles, sdf_file)
+            
+            # Prepare with OpenBabel
+            prep_result = prepare_with_openbabel(sdf_file, output_file, preparation_settings)
+            
+            return {
+                'status': 'success',
+                'pdbqt_content': prep_result['pdbqt_content'],
+                'properties': properties,
+                'warnings': prep_result.get('warnings', '')
+            }
+        finally:
+            # Clean up temporary files
+            import shutil
+            shutil.rmtree(temp_dir)
         
     except Exception as e:
         return {
             'status': 'error',
             'error': str(e),
-            'properties': {}
+            'properties': properties if 'properties' in locals() else {}
         }
 
 def main():
@@ -213,7 +252,10 @@ def main():
             sys.exit(1)
     
     if not args.ligand or not args.settings:
-        parser.print_help()
+        print(json.dumps({
+            'status': 'error',
+            'error': 'Missing required arguments: --ligand and --settings'
+        }))
         sys.exit(1)
     
     try:
@@ -221,10 +263,17 @@ def main():
         settings = json.loads(args.settings)
         result = process_ligand(ligand_data, settings)
         print(json.dumps(result))
+    except json.JSONDecodeError as e:
+        print(json.dumps({
+            'status': 'error',
+            'error': f'Invalid JSON: {str(e)}'
+        }))
+        sys.exit(1)
     except Exception as e:
         print(json.dumps({
             'status': 'error',
-            'error': str(e)
+            'error': str(e),
+            'traceback': traceback.format_exc()
         }))
         sys.exit(1)
 
