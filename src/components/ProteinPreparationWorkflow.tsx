@@ -1,4 +1,3 @@
-
 import React, { useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -68,14 +67,39 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
         // Fetch FASTA from RCSB
         const response = await fetch(`/api/proteins-fasta/fetch-fasta/${pdbId}`, {
           headers: {
-            'Authorization': `Bearer ${localStorage.getItem('auth_token')}`
+            'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,
+            // Add Cache-Control header to ensure a fresh fetch, bypassing browser cache for this request
+            'Cache-Control': 'no-cache'
           }
         });
         
+        // Check for non-successful response status codes before trying to parse JSON
         if (!response.ok) {
-          throw new Error('Failed to fetch FASTA sequence from RCSB');
+          let errorMessage = `Failed to fetch FASTA sequence for PDB ID ${pdbId}. Status: ${response.status}`;
+          try {
+            const errorData = await response.json();
+            if (errorData.error) {
+              errorMessage = errorData.error;
+            } else if (errorData.details) {
+              errorMessage = errorData.details;
+            }
+          } catch (jsonError) {
+            // If response is not JSON (e.g., HTML for 304 or server error page), use a generic message
+            if (response.status === 304) {
+                 errorMessage = `FASTA sequence for PDB ID ${pdbId} not modified. Try a different PDB ID or clear browser cache if issues persist.`;
+            } else {
+                errorMessage = `Failed to fetch FASTA sequence for PDB ID ${pdbId}. Received non-JSON response with status ${response.status}.`;
+            }
+          }
+          toast({
+            variant: "destructive",
+            title: "Fetch Error",
+            description: errorMessage,
+          });
+          throw new Error(errorMessage);
         }
         
+        // If status is OK, proceed to parse JSON
         const data = await response.json();
         sequence = data.sequence;
         pdb_id_value = data.pdb_id;
@@ -146,16 +170,16 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
         });
 
         // Call Python processing endpoint
-        const response = await fetch('/api/proteins/process', {
+        const response = await fetch('/api/protein-processing/process', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${localStorage.getItem('auth_token')}`
+            'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,
           },
           body: JSON.stringify({
             protein_ids: [proteinId],
-            preparation_settings: preparationSettings
-          })
+            preparation_settings: preparationSettings,
+          }),
         });
 
         if (!response.ok) {
@@ -163,14 +187,14 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
         }
 
         const result = await response.json();
-        
+
         // Update protein with results
         await updateProteinMutation.mutateAsync({
           id: proteinId,
           data: {
             preparation_status: result.results[0]?.status === 'success' ? 'completed' : 'failed',
-            prepared_sequence: result.results[0]?.pdbqt_content || null
-          }
+            prepared_sequence: result.results[0]?.pdbqt_content || null,
+          },
         });
       }
 

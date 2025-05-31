@@ -39,7 +39,8 @@ def calculate_properties(smiles):
             'tpsa': Descriptors.TPSA(mol),
             'num_aromatic_rings': Descriptors.NumAromaticRings(mol),
             'num_heavy_atoms': mol.GetNumHeavyAtoms(),
-            'formal_charge': Chem.rdmolops.GetFormalCharge(mol)
+            'formal_charge': Chem.rdmolops.GetFormalCharge(mol),
+            'molecular_formula': Chem.rdMolDescriptors.CalcMolFormula(mol)
         }
         
         # Check Lipinski's Rule of Five
@@ -171,56 +172,99 @@ def process_ligand(ligand_data, preparation_settings):
         smiles = ligand_data.get('smiles_string')
         ligand_id = ligand_data.get('id')
         ligand_name = ligand_data.get('name', f'ligand_{ligand_id}')
-        
+
         if not smiles:
             raise ValueError("No SMILES string provided")
-        
+
         # Validate SMILES
         if not validate_smiles(smiles):
             raise ValueError("Invalid SMILES string")
-        
-        # Calculate properties
-        properties = calculate_properties(smiles)
-        
-        # If only calculating properties, return early
-        if preparation_settings.get('calculate_properties_only', False):
+
+        # Calculate properties only if the setting is true
+        properties = {} # Initialize properties dictionary
+        if preparation_settings.get('calculate_properties', False):
+            properties = calculate_properties(smiles)
+
+        # If only calculating properties, and that setting is true, return early
+        if preparation_settings.get('calculate_properties', False) and \
+           preparation_settings.get('calculate_properties_only', False):
             return {
                 'status': 'success',
                 'properties': properties,
                 'warnings': ''
             }
-        
-        # Check if OpenBabel is available
-        if not check_openbabel():
-            return {
-                'status': 'error',
-                'error': 'OpenBabel is not installed or not in PATH. Please install OpenBabel and ensure it\'s in your system PATH.',
-                'properties': properties
-            }
-        
-        # Create temporary files
-        temp_dir = tempfile.mkdtemp()
-        sdf_file = os.path.join(temp_dir, f'{ligand_id}_input.sdf')
-        output_file = os.path.join(temp_dir, f'{ligand_id}_prepared.pdbqt')
-        
+
+        # Check if OpenBabel is available if not just calculating properties
+        if not preparation_settings.get('calculate_properties', False) or \
+           not preparation_settings.get('calculate_properties_only', False):
+            if not check_openbabel():
+                return {
+                    'status': 'error',
+                    'error': 'OpenBabel is not installed or not in PATH. Please install OpenBabel and ensure it\'s in your system PATH.',
+                    'properties': properties
+                }
+
+        # Create temporary files if not just calculating properties
+        temp_dir = None
+        sdf_file = None
+        output_file = None
+        if not preparation_settings.get('calculate_properties', False) or \
+           not preparation_settings.get('calculate_properties_only', False):
+            temp_dir = tempfile.mkdtemp()
+            sdf_file = os.path.join(temp_dir, f'{ligand_id}_input.sdf')
+            output_file = os.path.join(temp_dir, f'{ligand_id}_prepared.pdbqt')
+
         try:
-            # Generate 3D structure
-            generate_3d_conformer(smiles, sdf_file)
-            
-            # Prepare with OpenBabel
-            prep_result = prepare_with_openbabel(sdf_file, output_file, preparation_settings)
-            
-            return {
+            # Generate 3D structure only if generate_conformers is true and not just calculating properties
+            if preparation_settings.get('generate_conformers', False) and \
+               (not preparation_settings.get('calculate_properties', False) or not preparation_settings.get('calculate_properties_only', False)):
+                generate_3d_conformer(smiles, sdf_file)
+            elif not preparation_settings.get('calculate_properties', False) or not preparation_settings.get('calculate_properties_only', False):
+                 # Create a dummy input file if no conformers are generated, 
+                 # as OpenBabel still needs an input file.
+                with open(sdf_file, 'w') as f:
+                    f.write("// No conformers generated\n") # Write a placeholder
+
+            # Prepare with OpenBabel if not just calculating properties
+            prep_result = None
+            if not preparation_settings.get('calculate_properties', False) or \
+               not preparation_settings.get('calculate_properties_only', False):
+                # Pass a copy of settings, potentially modifying for OpenBabel specifics
+                openbabel_settings = preparation_settings.copy()
+
+                # OpenBabel handles --gen3d differently, so we might need to adjust
+                # based on whether generate_conformers was true.
+                # However, since generate_3d_conformer already produced an SDF,
+                # we pass that SDF to OpenBabel. We should remove --gen3d from 
+                # openbabel_settings if generate_conformers was handled before.
+                # But given the current OpenBabel command structure which *can* take
+                # an SDF and output PDBQT, let's keep the --gen3d flag conditional
+                # in prepare_with_openbabel based on the original setting.
+                # The generate_3d_conformer step primarily ensures an initial 3D structure exists in SDF.
+
+                prep_result = prepare_with_openbabel(sdf_file, output_file, openbabel_settings)
+
+
+            # Return results
+            result = {
                 'status': 'success',
-                'pdbqt_content': prep_result['pdbqt_content'],
-                'properties': properties,
-                'warnings': prep_result.get('warnings', '')
+                'properties': properties, # Include properties regardless if calculated
+                'warnings': '',
+                'pdbqt_content': None
             }
+            if prep_result:
+                result['pdbqt_content'] = prep_result['pdbqt_content']
+                result['warnings'] = prep_result.get('warnings', '')
+
+            return result
+
+
         finally:
             # Clean up temporary files
-            import shutil
-            shutil.rmtree(temp_dir)
-        
+            if temp_dir and os.path.exists(temp_dir):
+                import shutil
+                shutil.rmtree(temp_dir)
+
     except Exception as e:
         return {
             'status': 'error',

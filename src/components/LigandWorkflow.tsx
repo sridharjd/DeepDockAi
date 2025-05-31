@@ -487,6 +487,7 @@ const LigandWorkflow = () => {
                         calculate_properties: checked === true 
                       }))
                     }
+                    disabled
                   />
                   <Label htmlFor="calc-props">Calculate Properties</Label>
                 </div>

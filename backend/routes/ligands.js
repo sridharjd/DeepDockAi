@@ -449,7 +449,8 @@ module.exports = (rdkit) => {
                   lipinski_compliant = ?,
                   prepared_smiles = ?,
                   pdbqt = ?,
-                  preparation_settings = ?
+                  preparation_settings = ?,
+                  molecular_formula = ?
                 WHERE id = ?`,
                 [
                   safe(result.properties.molecular_weight),
@@ -462,6 +463,7 @@ module.exports = (rdkit) => {
                   safe(result.prepared_smiles),
                   safe(result.pdbqt_content),
                   safe(JSON.stringify(preparation_settings)),
+                  safe(result.properties.molecular_formula),
                   ligand.id
                 ]
               );
