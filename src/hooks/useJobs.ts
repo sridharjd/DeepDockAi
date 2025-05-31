@@ -7,22 +7,15 @@ import { useToast } from '@/hooks/use-toast';
 export interface Job {
   id: string;
   name: string;
-  type: string;
-  status: string;
+  type: 'docking' | 'ligand_preparation' | 'protein_preparation';
+  status: 'pending' | 'running' | 'completed' | 'failed';
   progress: number;
-  details: any;
-  description?: string;
-  job_type?: string;
-  binding_affinity?: number;
-  completed_at?: string;
-  error_message?: string;
-  result_file_url?: string;
   created_by: string;
+  organization_id?: string;
   created_at: string;
   updated_at: string;
-  protein_id?: string;
-  ligand_id?: string;
-  docking_settings?: any;
+  results?: any;
+  error_message?: string;
 }
 
 export const useJobs = () => {
@@ -32,6 +25,7 @@ export const useJobs = () => {
     queryKey: ['jobs', user?.id],
     queryFn: () => apiClient.getJobs(),
     enabled: !!user,
+    refetchInterval: 5000,
   });
 };
 
@@ -41,7 +35,7 @@ export const useCreateJob = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: (job: Partial<Job>) => {
+    mutationFn: (job: Omit<Job, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
       if (!user) throw new Error('User not authenticated');
       return apiClient.createJob(job);
     },
@@ -64,7 +58,6 @@ export const useCreateJob = () => {
 
 export const useUpdateJobProgress = () => {
   const queryClient = useQueryClient();
-  const { toast } = useToast();
   
   return useMutation({
     mutationFn: ({ id, progress }: { id: string; progress: number }) => {
@@ -72,13 +65,6 @@ export const useUpdateJobProgress = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
-    },
-    onError: (error: Error) => {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: error.message || "Failed to update job progress",
-      });
     },
   });
 };
