@@ -1,3 +1,4 @@
+
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,6 +9,12 @@ import { Play, Settings } from 'lucide-react';
 const DockingControls = () => {
   const { toast } = useToast();
   const [isRunning, setIsRunning] = useState(false);
+
+  // Docking parameters state
+  const [exhaustiveness, setExhaustiveness] = useState(8);
+  const [numModes, setNumModes] = useState(9);
+  const [energyRange, setEnergyRange] = useState(3);
+  const [seed, setSeed] = useState(0);
 
   const handleRunDocking = async () => {
     try {
@@ -36,27 +43,20 @@ const DockingControls = () => {
         return;
       }
 
-      // Get docking parameters
-      const exhaustiveness = parseInt((document.getElementById('exhaustiveness') as HTMLInputElement)?.value || '8');
-      const numModes = parseInt((document.getElementById('numModes') as HTMLInputElement)?.value || '9');
-      const energyRange = parseFloat((document.getElementById('energyRange') as HTMLInputElement)?.value || '3');
-      const seed = parseInt((document.getElementById('seed') as HTMLInputElement)?.value || '0');
+      // Prepare docking settings
+      const dockingSettings = {
+        exhaustiveness,
+        num_modes: numModes,
+        energy_range: energyRange,
+        seed
+      };
 
       // Log the request data for debugging
       console.log('Docking request data:', {
-        ligand_ids: selectedLigandIds,
         protein_ids: selectedProteinIds,
-        parameters: {
-          exhaustiveness,
-          num_modes: numModes,
-          energy_range: energyRange,
-          seed
-        }
+        ligand_ids: selectedLigandIds,
+        docking_settings: dockingSettings
       });
-
-      // Log the IDs being sent for debugging
-      console.log('Sending to API - Ligand IDs:', selectedLigandIds);
-      console.log('Sending to API - Protein IDs:', selectedProteinIds);
 
       const response = await fetch('/api/docking/run', {
         method: 'POST',
@@ -65,20 +65,15 @@ const DockingControls = () => {
           'Authorization': `Bearer ${localStorage.getItem('auth_token')}`
         },
         body: JSON.stringify({
-          ligand_ids: selectedLigandIds,
           protein_ids: selectedProteinIds,
-          parameters: {
-            exhaustiveness,
-            num_modes: numModes,
-            energy_range: energyRange,
-            seed
-          }
+          ligand_ids: selectedLigandIds,
+          docking_settings: dockingSettings
         }),
       });
 
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.message || 'Failed to start docking');
+        throw new Error(error.error || 'Failed to start docking');
       }
 
       const result = await response.json();
@@ -108,7 +103,8 @@ const DockingControls = () => {
             <Input
               id="exhaustiveness"
               type="number"
-              defaultValue={8}
+              value={exhaustiveness}
+              onChange={(e) => setExhaustiveness(parseInt(e.target.value) || 8)}
               min={1}
               max={20}
             />
@@ -118,7 +114,8 @@ const DockingControls = () => {
             <Input
               id="numModes"
               type="number"
-              defaultValue={9}
+              value={numModes}
+              onChange={(e) => setNumModes(parseInt(e.target.value) || 9)}
               min={1}
               max={20}
             />
@@ -130,7 +127,8 @@ const DockingControls = () => {
             <Input
               id="energyRange"
               type="number"
-              defaultValue={3}
+              value={energyRange}
+              onChange={(e) => setEnergyRange(parseFloat(e.target.value) || 3)}
               min={0}
               max={10}
               step={0.1}
@@ -141,7 +139,8 @@ const DockingControls = () => {
             <Input
               id="seed"
               type="number"
-              defaultValue={0}
+              value={seed}
+              onChange={(e) => setSeed(parseInt(e.target.value) || 0)}
               min={0}
             />
           </div>
@@ -162,4 +161,4 @@ const DockingControls = () => {
   );
 };
 
-export default DockingControls; 
+export default DockingControls;

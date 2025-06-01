@@ -1,3 +1,4 @@
+
 const express = require('express');
 const mysql = require('mysql2/promise');
 const { Worker } = require('worker_threads');
@@ -20,6 +21,8 @@ module.exports = (io) => {
   router.post('/run', authenticateToken, async (req, res) => {
     try {
       const { protein_ids, ligand_ids, docking_settings } = req.body;
+      
+      console.log('Received docking request:', { protein_ids, ligand_ids, docking_settings });
       
       if (!protein_ids || !Array.isArray(protein_ids) || protein_ids.length === 0) {
         return res.status(400).json({ error: 'protein_ids array is required' });
@@ -222,7 +225,7 @@ module.exports = (io) => {
     }
   });
 
-  // Get docking results - Fixed query
+  // Get docking results
   router.get('/results', authenticateToken, async (req, res) => {
     try {
       const pool = mysql.createPool(dbConfig);
