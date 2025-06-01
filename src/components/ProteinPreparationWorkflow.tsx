@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -25,7 +24,6 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
   const updateProteinMutation = useUpdateProtein();
   const deleteProteinMutation = useDeleteProtein();
   const { toast } = useToast();
-  const navigate = useNavigate();
 
   const [selectedProteins, setSelectedProteins] = useState<string[]>([]);
   const [newProtein, setNewProtein] = useState({
@@ -94,30 +92,10 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
 
   const handleUpdateProtein = async (id: string, updates: any) => {
     try {
-      // Ensure we have valid fields to update
-      const validUpdates = Object.entries(updates).reduce((acc, [key, value]) => {
-        if (value !== undefined && value !== null) {
-          acc[key] = value;
-        }
-        return acc;
-      }, {} as Record<string, any>);
-
-      if (Object.keys(validUpdates).length === 0) {
-        throw new Error('No valid fields to update');
-      }
-
-      await updateProteinMutation.mutateAsync({ 
-        id, 
-        data: validUpdates 
-      });
+      await updateProteinMutation.mutateAsync({ id, ...updates });
       refetch();
     } catch (error) {
       console.error('Error updating protein:', error);
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: error instanceof Error ? error.message : "Failed to update protein",
-      });
     }
   };
 
@@ -217,7 +195,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
     }
 
     try {
-      // Store selected proteins in localStorage for docking page
+      // Store selected proteins in localStorage or state management for docking page
       localStorage.setItem('selectedProteinsForDocking', JSON.stringify(readyProteins.map(p => p.id)));
       
       toast({
@@ -225,8 +203,8 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
         description: `${readyProteins.length} proteins ready for docking`,
       });
 
-      // Navigate to docking page
-      navigate('/services/docking');
+      // Navigate to docking page or update UI state
+      window.location.href = '/services/docking';
     } catch (error) {
       console.error('Error moving to docking:', error);
       toast({
@@ -235,19 +213,6 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
         description: "Failed to move proteins to docking",
       });
     }
-  };
-
-  // Add this function to check if a protein is ready for docking
-  const isProteinReadyForDocking = (protein: any) => {
-    return protein.preparation_status === 'completed';
-  };
-
-  // Add this function to get the count of selected ready proteins
-  const getSelectedReadyProteinsCount = () => {
-    return selectedProteins.filter(id => {
-      const protein = proteins.find(p => p.id === id);
-      return protein && isProteinReadyForDocking(protein);
-    }).length;
   };
 
   const toggleSelectProtein = (proteinId: string) => {
@@ -671,10 +636,9 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
 
       {/* 3D Viewer Modal */}
       <Viewer3DModal
-        isOpen={viewerModalOpen}
-        onClose={() => setViewerModalOpen(false)}
-        data={selectedProteinForViewer}
-        type="protein"
+        open={viewerModalOpen}
+        onOpenChange={setViewerModalOpen}
+        protein={selectedProteinForViewer}
       />
     </div>
   );
