@@ -1,6 +1,5 @@
-
 import React, { useEffect, useRef } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Download, Eye } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -50,12 +49,12 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-4xl max-h-[80vh]">
+      <DialogContent className="max-w-4xl h-[80vh]">
         <DialogHeader>
-          <DialogTitle className="flex items-center">
-            <Eye className="h-5 w-5 mr-2" />
-            3D Viewer - {data?.name || 'Structure'}
-          </DialogTitle>
+          <DialogTitle>3D Structure Viewer</DialogTitle>
+          <DialogDescription>
+            Interactive 3D visualization of {data?.type || 'molecular'} structure
+          </DialogDescription>
         </DialogHeader>
         
         <div className="space-y-4">

@@ -129,9 +129,9 @@ const LigandWorkflow = () => {
     selectedLigands.forEach(id => handleDeleteLigand(id));
   };
 
-  const handleMoveToDocki ng = async () => {
-    const readyLigands = ligands.filter(l => 
-      l.preparation_status === 'completed' && 
+  const handleMoveToDocking = async () => {
+    const readyLigands = ligands.filter(l =>
+      l.preparation_status === 'completed' &&
       selectedLigands.includes(l.id)
     );
 
@@ -439,7 +439,7 @@ const LigandWorkflow = () => {
                     {selectedLigands.length === readyLigands.length ? 'Unselect All' : 'Select All'}
                   </Button>
                   <Button
-                    onClick={handleMoveToDocki ng}
+                    onClick={handleMoveToDocking}
                     disabled={selectedLigands.filter(id => readyLigands.some(l => l.id === id)).length === 0}
                     className="bg-gradient-to-r from-teal-600 to-blue-600 hover:from-teal-700 hover:to-blue-700"
                   >
