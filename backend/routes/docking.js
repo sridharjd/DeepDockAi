@@ -1,4 +1,3 @@
-
 const express = require('express');
 const mysql = require('mysql2/promise');
 const { Worker } = require('worker_threads');
@@ -223,15 +222,15 @@ module.exports = (io) => {
     }
   });
 
-  // Get docking results
+  // Get docking results - Fixed query
   router.get('/results', authenticateToken, async (req, res) => {
     try {
       const pool = mysql.createPool(dbConfig);
       const [results] = await pool.execute(
         `SELECT dr.*, p.name as protein_name, l.name as ligand_name 
          FROM docking_results dr
-         JOIN proteins p ON dr.protein_id = p.id
-         JOIN ligands l ON dr.ligand_id = l.id
+         LEFT JOIN proteins p ON dr.protein_id = p.id
+         LEFT JOIN ligands l ON dr.ligand_id = l.id
          WHERE dr.created_by = ? 
          ORDER BY dr.created_at DESC`,
         [req.user.id]
