@@ -1,56 +1,67 @@
 
 import React, { useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Play, Settings, Eye, Trash2, CheckCircle, Clock, Target } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Atom, Play, Download, Eye, CheckCircle, AlertCircle, Clock } from 'lucide-react';
 import { useProteins } from '@/hooks/useProteins';
 import { useLigands } from '@/hooks/useLigands';
-import { useJobs } from '@/hooks/useJobs';
-import JobCreationForm from '@/components/JobCreationForm';
-import { Progress } from '@/components/ui/progress';
+import { useDockingResults, useRunDocking } from '@/hooks/useDocking';
+import { formatDistanceToNow } from 'date-fns';
 
 const Docking = () => {
-  const { data: proteins = [] } = useProteins();
-  const { data: ligands = [] } = useLigands();
-  const { data: jobs = [] } = useJobs();
-  
-  const [selectedProteins, setSelectedProteins] = useState<string[]>([]);
-  const [selectedLigands, setSelectedLigands] = useState<string[]>([]);
-  const [isJobFormOpen, setIsJobFormOpen] = useState(false);
+  const [dockingSettings, setDockingSettings] = useState({
+    exhaustiveness: 8,
+    num_modes: 9
+  });
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  const readyProteins = proteins.filter(p => p.preparation_status === 'completed');
-  const readyLigands = ligands.filter(l => l.preparation_status === 'completed');
+  const { data: proteins } = useProteins();
+  const { data: ligands } = useLigands();
+  const { data: dockingResults } = useDockingResults();
+  const runDockingMutation = useRunDocking();
 
-  const handleSelectProtein = (proteinId: string, checked: boolean) => {
-    if (checked) {
-      setSelectedProteins(prev => [...prev, proteinId]);
-    } else {
-      setSelectedProteins(prev => prev.filter(id => id !== proteinId));
+  // Filter ready proteins and ligands
+  const readyProteins = proteins?.filter(p => p.preparation_status === 'completed' && p.selected) || [];
+  const readyLigands = ligands?.filter(l => l.preparation_status === 'completed' && l.selected) || [];
+
+  const handleRunDocking = () => {
+    if (readyProteins.length === 0 || readyLigands.length === 0) {
+      return;
+    }
+
+    const protein_ids = readyProteins.map(p => p.id);
+    const ligand_ids = readyLigands.map(l => l.id);
+
+    runDockingMutation.mutate({
+      protein_ids,
+      ligand_ids,
+      docking_settings
+    });
+  };
+
+  const getStatusColor = (status: string) => {
+    switch (status) {
+      case 'completed': return 'bg-green-100 text-green-800';
+      case 'running': return 'bg-blue-100 text-blue-800';
+      case 'failed': return 'bg-red-100 text-red-800';
+      default: return 'bg-gray-100 text-gray-800';
     }
   };
 
-  const handleSelectLigand = (ligandId: string, checked: boolean) => {
-    if (checked) {
-      setSelectedLigands(prev => [...prev, ligandId]);
-    } else {
-      setSelectedLigands(prev => prev.filter(id => id !== ligandId));
+  const getStatusIcon = (status: string) => {
+    switch (status) {
+      case 'completed': return <CheckCircle className="h-4 w-4" />;
+      case 'running': return <Clock className="h-4 w-4" />;
+      case 'failed': return <AlertCircle className="h-4 w-4" />;
+      default: return <Clock className="h-4 w-4" />;
     }
   };
-
-  const canCreateJob = selectedProteins.length > 0 && selectedLigands.length > 0;
-
-  const features = [
-    'AutoDock Vina integration',
-    'Multiple conformer generation',
-    'Binding affinity prediction',
-    'Result visualization',
-    'Batch processing',
-    'Grid-based docking'
-  ];
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-teal-50">
@@ -58,231 +69,146 @@ const Docking = () => {
         {/* Header */}
         <div className="mb-8">
           <div className="flex items-center space-x-3 mb-4">
-            <div className="bg-gradient-to-br from-teal-600 to-blue-600 p-3 rounded-xl">
-              <Target className="h-8 w-8 text-white" />
+            <div className="bg-gradient-to-br from-purple-600 to-blue-600 p-3 rounded-xl">
+              <Atom className="h-8 w-8 text-white" />
             </div>
             <div>
-              <h1 className="text-3xl font-bold bg-gradient-to-r from-teal-600 to-blue-600 bg-clip-text text-transparent">
+              <h1 className="text-3xl font-bold bg-gradient-to-r from-purple-600 to-blue-600 bg-clip-text text-transparent">
                 Molecular Docking Service
               </h1>
-              <p className="text-slate-600">High-throughput molecular docking and screening</p>
+              <p className="text-slate-600">AutoDock Vina-powered molecular docking</p>
             </div>
-          </div>
-          
-          <div className="flex items-center space-x-2 mb-6">
-            <Badge variant="secondary" className="bg-teal-100 text-teal-700">
-              <Target className="h-3 w-3 mr-1" />
-              AutoDock Vina
-            </Badge>
-            <Badge variant="secondary" className="bg-purple-100 text-purple-700">
-              <Settings className="h-3 w-3 mr-1" />
-              Grid-based
-            </Badge>
-            <Badge variant="secondary" className="bg-green-100 text-green-700">
-              <CheckCircle className="h-3 w-3 mr-1" />
-              Automated
-            </Badge>
           </div>
         </div>
 
-        {/* Features Overview */}
-        <Card className="mb-8 border-0 bg-white/60 backdrop-blur-sm">
-          <CardHeader>
-            <CardTitle>Service Features</CardTitle>
-            <CardDescription>
-              Complete molecular docking pipeline with AutoDock Vina
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {features.map((feature, index) => (
-                <div key={index} className="flex items-center space-x-2">
-                  <CheckCircle className="h-4 w-4 text-green-600" />
-                  <span className="text-sm text-slate-700">{feature}</span>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Main Content */}
         <Tabs defaultValue="setup" className="space-y-6">
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="setup">Docking Setup</TabsTrigger>
-            <TabsTrigger value="jobs">Jobs ({jobs.length})</TabsTrigger>
-            <TabsTrigger value="results">Results</TabsTrigger>
+            <TabsTrigger value="results">Docking Results</TabsTrigger>
+            <TabsTrigger value="analysis">Analysis</TabsTrigger>
           </TabsList>
 
           <TabsContent value="setup" className="space-y-6">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Proteins Selection */}
+            {/* Selected Items Overview */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <Card>
                 <CardHeader>
-                  <CardTitle>Select Proteins ({selectedProteins.length} selected)</CardTitle>
+                  <CardTitle className="flex items-center space-x-2">
+                    <span>Selected Proteins</span>
+                    <Badge variant="secondary">{readyProteins.length}</Badge>
+                  </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  {readyProteins.length === 0 ? (
-                    <div className="text-center py-4 text-gray-500">
-                      No prepared proteins available
-                    </div>
-                  ) : (
-                    <div className="max-h-96 overflow-y-auto">
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead className="w-12"></TableHead>
-                            <TableHead>Name</TableHead>
-                            <TableHead>PDB ID</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {readyProteins.map((protein) => (
-                            <TableRow key={protein.id}>
-                              <TableCell>
-                                <Checkbox
-                                  checked={selectedProteins.includes(protein.id)}
-                                  onCheckedChange={(checked) => 
-                                    handleSelectProtein(protein.id, checked as boolean)
-                                  }
-                                />
-                              </TableCell>
-                              <TableCell className="font-medium">{protein.name}</TableCell>
-                              <TableCell>{protein.pdb_id || 'N/A'}</TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </div>
-                  )}
+                  <div className="space-y-2">
+                    {readyProteins.length === 0 ? (
+                      <p className="text-gray-500 text-sm">No proteins selected for docking</p>
+                    ) : (
+                      readyProteins.map(protein => (
+                        <div key={protein.id} className="flex items-center space-x-2">
+                          <CheckCircle className="h-4 w-4 text-green-600" />
+                          <span className="text-sm">{protein.name}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </CardContent>
               </Card>
 
-              {/* Ligands Selection */}
               <Card>
                 <CardHeader>
-                  <CardTitle>Select Ligands ({selectedLigands.length} selected)</CardTitle>
+                  <CardTitle className="flex items-center space-x-2">
+                    <span>Selected Ligands</span>
+                    <Badge variant="secondary">{readyLigands.length}</Badge>
+                  </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  {readyLigands.length === 0 ? (
-                    <div className="text-center py-4 text-gray-500">
-                      No prepared ligands available
-                    </div>
-                  ) : (
-                    <div className="max-h-96 overflow-y-auto">
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead className="w-12"></TableHead>
-                            <TableHead>Name</TableHead>
-                            <TableHead>Formula</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {readyLigands.map((ligand) => (
-                            <TableRow key={ligand.id}>
-                              <TableCell>
-                                <Checkbox
-                                  checked={selectedLigands.includes(ligand.id)}
-                                  onCheckedChange={(checked) => 
-                                    handleSelectLigand(ligand.id, checked as boolean)
-                                  }
-                                />
-                              </TableCell>
-                              <TableCell className="font-medium">{ligand.name}</TableCell>
-                              <TableCell>{ligand.molecular_formula || 'N/A'}</TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </div>
-                  )}
+                  <div className="space-y-2">
+                    {readyLigands.length === 0 ? (
+                      <p className="text-gray-500 text-sm">No ligands selected for docking</p>
+                    ) : (
+                      readyLigands.map(ligand => (
+                        <div key={ligand.id} className="flex items-center space-x-2">
+                          <CheckCircle className="h-4 w-4 text-green-600" />
+                          <span className="text-sm">{ligand.name}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </CardContent>
               </Card>
             </div>
 
-            {/* Create Job Button */}
-            <Card>
-              <CardContent className="pt-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-lg font-semibold">Ready to Dock</h3>
-                    <p className="text-sm text-gray-600">
-                      {selectedProteins.length} proteins × {selectedLigands.length} ligands = {selectedProteins.length * selectedLigands.length} docking calculations
-                    </p>
-                  </div>
-                  <Button
-                    onClick={() => setIsJobFormOpen(true)}
-                    disabled={!canCreateJob}
-                    size="lg"
-                  >
-                    <Play className="h-4 w-4 mr-2" />
-                    Create Docking Job
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          <TabsContent value="jobs" className="space-y-6">
+            {/* Docking Controls */}
             <Card>
               <CardHeader>
-                <CardTitle>Docking Jobs</CardTitle>
+                <CardTitle>Docking Configuration</CardTitle>
+                <CardDescription>
+                  Configure AutoDock Vina parameters for molecular docking
+                </CardDescription>
               </CardHeader>
-              <CardContent>
-                {jobs.length === 0 ? (
-                  <div className="text-center py-8 text-gray-500">
-                    No docking jobs found
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <Label>Total Combinations</Label>
+                    <div className="text-2xl font-bold text-purple-600">
+                      {readyProteins.length * readyLigands.length}
+                    </div>
                   </div>
-                ) : (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Name</TableHead>
-                        <TableHead>Type</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead>Progress</TableHead>
-                        <TableHead>Created</TableHead>
-                        <TableHead>Actions</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {jobs.map((job) => (
-                        <TableRow key={job.id}>
-                          <TableCell className="font-medium">{job.name}</TableCell>
-                          <TableCell>{job.job_type}</TableCell>
-                          <TableCell>
-                            <Badge variant={
-                              job.status === 'completed' ? 'default' :
-                              job.status === 'running' ? 'secondary' :
-                              job.status === 'failed' ? 'destructive' : 'outline'
-                            }>
-                              {job.status}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center space-x-2">
-                              <Progress value={job.progress} className="w-16" />
-                              <span className="text-sm">{job.progress}%</span>
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            {new Date(job.created_at).toLocaleDateString()}
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex space-x-2">
-                              <Button size="sm" variant="ghost">
-                                <Eye className="h-4 w-4" />
-                              </Button>
-                              <Button size="sm" variant="ghost">
-                                <Trash2 className="h-4 w-4" />
-                              </Button>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                )}
+                  <div className="flex items-end space-x-2">
+                    <Dialog open={isSettingsOpen} onOpenChange={setIsSettingsOpen}>
+                      <DialogTrigger asChild>
+                        <Button variant="outline">Configure Settings</Button>
+                      </DialogTrigger>
+                      <DialogContent>
+                        <DialogHeader>
+                          <DialogTitle>Docking Settings</DialogTitle>
+                        </DialogHeader>
+                        <div className="space-y-4">
+                          <div>
+                            <Label htmlFor="exhaustiveness">Exhaustiveness</Label>
+                            <Input
+                              id="exhaustiveness"
+                              type="number"
+                              min="1"
+                              max="32"
+                              value={dockingSettings.exhaustiveness}
+                              onChange={(e) => setDockingSettings({
+                                ...dockingSettings,
+                                exhaustiveness: parseInt(e.target.value)
+                              })}
+                            />
+                          </div>
+                          <div>
+                            <Label htmlFor="num_modes">Number of Modes</Label>
+                            <Input
+                              id="num_modes"
+                              type="number"
+                              min="1"
+                              max="100"
+                              value={dockingSettings.num_modes}
+                              onChange={(e) => setDockingSettings({
+                                ...dockingSettings,
+                                num_modes: parseInt(e.target.value)
+                              })}
+                            />
+                          </div>
+                          <Button onClick={() => setIsSettingsOpen(false)}>
+                            Save Settings
+                          </Button>
+                        </div>
+                      </DialogContent>
+                    </Dialog>
+                    
+                    <Button 
+                      onClick={handleRunDocking}
+                      disabled={readyProteins.length === 0 || readyLigands.length === 0 || runDockingMutation.isPending}
+                      className="bg-gradient-to-r from-purple-600 to-blue-600"
+                    >
+                      <Play className="h-4 w-4 mr-2" />
+                      {runDockingMutation.isPending ? 'Starting...' : 'Run Docking'}
+                    </Button>
+                  </div>
+                </div>
               </CardContent>
             </Card>
           </TabsContent>
@@ -291,22 +217,99 @@ const Docking = () => {
             <Card>
               <CardHeader>
                 <CardTitle>Docking Results</CardTitle>
+                <CardDescription>
+                  View and download molecular docking results
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-4">
+                  {!dockingResults || dockingResults.length === 0 ? (
+                    <div className="text-center py-8 text-gray-500">
+                      No docking results yet. Run your first docking job to see results here.
+                    </div>
+                  ) : (
+                    dockingResults.map((result) => (
+                      <div key={result.id} className="border rounded-lg p-4 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <h3 className="font-semibold">
+                              {result.protein_name} vs {result.ligand_name}
+                            </h3>
+                            <p className="text-sm text-gray-500">
+                              Started {formatDistanceToNow(new Date(result.created_at), { addSuffix: true })}
+                            </p>
+                          </div>
+                          <div className="flex items-center space-x-2">
+                            <Badge className={getStatusColor(result.status)}>
+                              {getStatusIcon(result.status)}
+                              <span className="ml-1">{result.status.toUpperCase()}</span>
+                            </Badge>
+                          </div>
+                        </div>
+                        
+                        {result.status === 'running' && (
+                          <div className="space-y-2">
+                            <div className="flex justify-between text-sm">
+                              <span>Progress</span>
+                              <span>{result.progress}%</span>
+                            </div>
+                            <Progress value={result.progress} className="w-full" />
+                          </div>
+                        )}
+                        
+                        {result.status === 'completed' && result.binding_affinity && (
+                          <div className="bg-green-50 border border-green-200 rounded p-3">
+                            <div className="flex items-center justify-between">
+                              <span className="text-sm font-medium">Best Binding Affinity:</span>
+                              <span className="text-lg font-bold text-green-700">
+                                {result.binding_affinity} kcal/mol
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                        
+                        {result.status === 'failed' && result.error_message && (
+                          <div className="bg-red-50 border border-red-200 rounded p-3">
+                            <p className="text-sm text-red-700">{result.error_message}</p>
+                          </div>
+                        )}
+                        
+                        {result.status === 'completed' && (
+                          <div className="flex gap-2">
+                            <Button variant="outline" size="sm">
+                              <Eye className="h-4 w-4 mr-2" />
+                              View 3D Structure
+                            </Button>
+                            <Button variant="outline" size="sm">
+                              <Download className="h-4 w-4 mr-2" />
+                              Download PDBQT
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="analysis">
+            <Card>
+              <CardHeader>
+                <CardTitle>Docking Analysis</CardTitle>
+                <CardDescription>
+                  Analyze and compare docking results
+                </CardDescription>
               </CardHeader>
               <CardContent>
                 <div className="text-center py-8 text-gray-500">
-                  No results available yet
+                  Analysis tools will be available here once docking results are generated.
                 </div>
               </CardContent>
             </Card>
           </TabsContent>
         </Tabs>
-
-        <JobCreationForm
-          open={isJobFormOpen}
-          onOpenChange={setIsJobFormOpen}
-          selectedProteins={selectedProteins}
-          selectedLigands={selectedLigands}
-        />
       </div>
     </div>
   );

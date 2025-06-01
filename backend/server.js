@@ -32,7 +32,7 @@ app.use('/api/proteins', require('./routes/proteins')(io));
 app.use('/api/proteins-fasta', require('./routes/proteins-fasta'));
 app.use('/api/protein-processing', require('./routes/proteins-process'));
 app.use('/api/ligands', require('./routes/ligands')(io));
-// app.use('/api/docking', require('./routes/docking')(io));
+app.use('/api/docking', require('./routes/docking')(io));
 
 // Error handling middleware
 app.use((err, req, res, next) => {
