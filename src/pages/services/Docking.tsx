@@ -1,4 +1,3 @@
-
 import React, { useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -8,10 +7,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Atom, Play, Download, Eye, CheckCircle, AlertCircle, Clock } from 'lucide-react';
+import { Atom, Play, Download, Eye, CheckCircle, AlertCircle, Clock, StopCircle } from 'lucide-react';
 import { useProteins } from '@/hooks/useProteins';
 import { useLigands } from '@/hooks/useLigands';
-import { useDockingResults, useRunDocking } from '@/hooks/useDocking';
+import { useDockingResults, useRunDocking, useCancelDocking } from '@/hooks/useDocking';
 import { formatDistanceToNow } from 'date-fns';
 
 const Docking = () => {
@@ -25,6 +24,7 @@ const Docking = () => {
   const { data: ligands } = useLigands();
   const { data: dockingResults } = useDockingResults();
   const runDockingMutation = useRunDocking();
+  const cancelDockingMutation = useCancelDocking();
 
   // Filter ready proteins and ligands
   const readyProteins = proteins?.filter(p => p.preparation_status === 'completed' && p.selected) || [];
@@ -41,7 +41,7 @@ const Docking = () => {
     runDockingMutation.mutate({
       protein_ids,
       ligand_ids,
-      docking_settings
+      docking_settings: dockingSettings
     });
   };
 
@@ -60,6 +60,20 @@ const Docking = () => {
       case 'running': return <Clock className="h-4 w-4" />;
       case 'failed': return <AlertCircle className="h-4 w-4" />;
       default: return <Clock className="h-4 w-4" />;
+    }
+  };
+
+  const getStepColor = (step: string) => {
+    switch (step) {
+      case 'initialization': return 'text-blue-600';
+      case 'setup': return 'text-purple-600';
+      case 'ligand_preparation': return 'text-green-600';
+      case 'configuration': return 'text-yellow-600';
+      case 'docking': return 'text-orange-600';
+      case 'results': return 'text-indigo-600';
+      case 'cleanup': return 'text-gray-600';
+      case 'completed': return 'text-green-600';
+      default: return 'text-gray-600';
     }
   };
 
@@ -254,6 +268,27 @@ const Docking = () => {
                               <span>{result.progress}%</span>
                             </div>
                             <Progress value={result.progress} className="w-full" />
+                            {result.current_step && (
+                              <div className="text-sm">
+                                <span className={`font-medium ${getStepColor(result.current_step)}`}>
+                                  {result.current_step.replace('_', ' ').toUpperCase()}
+                                </span>
+                                {result.step_message && (
+                                  <span className="text-gray-500 ml-2">
+                                    - {result.step_message}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            <Button
+                              variant="destructive"
+                              size="sm"
+                              onClick={() => cancelDockingMutation.mutate(result.id)}
+                              className="w-full"
+                            >
+                              <StopCircle className="h-4 w-4 mr-2" />
+                              Cancel Docking
+                            </Button>
                           </div>
                         )}
                         

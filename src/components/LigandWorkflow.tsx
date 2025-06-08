@@ -9,7 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Trash2, Download, Search, Upload, Plus, Eye, Settings, Play } from 'lucide-react';
+import { Trash2, Download, Search, Upload, Plus, Eye, Settings, Play, ArrowRight } from 'lucide-react';
 import { useLigands, useCreateLigand, useUpdateLigand, useDeleteLigand, useFetchFromPubChem, useProcessLigands } from '@/hooks/useLigands';
 import { useToast } from '@/hooks/use-toast';
 import Papa from 'papaparse';
@@ -575,6 +575,34 @@ const LigandWorkflow = () => {
               <CardTitle className="flex items-center justify-between">
                 <span>Ready for Docking</span>
                 <div className="flex space-x-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      // Move selected ligands to docking
+                      const selectedReadyLigands = ligands?.filter(l => 
+                        l.preparation_status === 'completed' && 
+                        selectedLigandIds.includes(l.id)
+                      ) || [];
+                      if (selectedReadyLigands.length > 0) {
+                        // Update selected state for docking
+                        selectedReadyLigands.forEach(ligand => {
+                          updateLigandMutation.mutate({
+                            id: ligand.id,
+                            data: { selected: true }
+                          });
+                        });
+                        toast({
+                          title: "Success",
+                          description: `${selectedReadyLigands.length} ligand(s) moved to docking`,
+                        });
+                      }
+                    }}
+                    disabled={selectedLigandIds.length === 0}
+                  >
+                    <ArrowRight className="h-4 w-4 mr-2" />
+                    Move to Docking ({selectedLigandIds.length})
+                  </Button>
                   <Button
                     variant="outline"
                     size="sm"

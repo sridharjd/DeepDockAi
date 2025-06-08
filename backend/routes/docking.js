@@ -1,4 +1,3 @@
-
 const express = require('express');
 const mysql = require('mysql2/promise');
 const { Worker } = require('worker_threads');
@@ -42,7 +41,7 @@ module.exports = (io) => {
       );
 
       const [ligands] = await pool.execute(
-        `SELECT * FROM ligands WHERE id IN (${ligandPlaceholders}) AND created_by = ? AND preparation_status = 'completed'`,
+        `SELECT *, prepared_smiles, pdbqt FROM ligands WHERE id IN (${ligandPlaceholders}) AND created_by = ? AND preparation_status = 'completed'`,
         [...ligand_ids, req.user.id]
       );
 
@@ -96,7 +95,8 @@ module.exports = (io) => {
                   ligand: {
                     id: ligand.id,
                     name: ligand.name,
-                    prepared_smiles: ligand.prepared_smiles
+                    prepared_smiles: ligand.prepared_smiles,
+                    pdbqt_content: ligand.pdbqt
                   },
                   docking_settings: docking_settings || {}
                 }
@@ -107,9 +107,33 @@ module.exports = (io) => {
                 reject(new Error('Docking timeout'));
               }, 1800000); // 30 minutes timeout
 
-              worker.on('message', (result) => {
-                clearTimeout(timeout);
-                resolve(result);
+              worker.on('message', (message) => {
+                if (message.type === 'progress') {
+                  // Update progress in database
+                  pool.execute(
+                    `UPDATE docking_results SET 
+                     progress = ?,
+                     current_step = ?,
+                     step_message = ?,
+                     updated_at = NOW()
+                     WHERE id = ?`,
+                    [message.progress, message.step, message.message, jobId]
+                  );
+
+                  // Emit progress event
+                  io.emit('docking_progress', {
+                    jobId,
+                    progress: message.progress,
+                    step: message.step,
+                    message: message.message
+                  });
+                } else if (message.type === 'result') {
+                  clearTimeout(timeout);
+                  resolve(message);
+                } else if (message.type === 'error') {
+                  clearTimeout(timeout);
+                  reject(new Error(message.error));
+                }
               });
 
               worker.on('error', (error) => {
@@ -218,6 +242,56 @@ module.exports = (io) => {
       console.error('Docking error:', error);
       res.status(500).json({ 
         error: 'Failed to run docking',
+        details: error.message 
+      });
+    }
+  });
+
+  // Cancel docking job
+  router.post('/:id/cancel', authenticateToken, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const pool = mysql.createPool(dbConfig);
+
+      // Get the job
+      const [jobs] = await pool.execute(
+        'SELECT * FROM docking_results WHERE id = ? AND created_by = ?',
+        [id, req.user.id]
+      );
+
+      if (jobs.length === 0) {
+        await pool.end();
+        return res.status(404).json({ error: 'Docking job not found' });
+      }
+
+      const job = jobs[0];
+
+      if (job.status !== 'running') {
+        await pool.end();
+        return res.status(400).json({ error: 'Can only cancel running jobs' });
+      }
+
+      // Update job status to failed
+      await pool.execute(
+        `UPDATE docking_results SET 
+         status = 'failed',
+         progress = 0,
+         error_message = 'Job cancelled by user',
+         updated_at = NOW()
+         WHERE id = ?`,
+        [id]
+      );
+
+      // Emit cancellation event
+      io.emit('docking_cancelled', { jobId: id });
+
+      await pool.end();
+      res.json({ message: 'Docking job cancelled successfully' });
+
+    } catch (error) {
+      console.error('Cancel docking error:', error);
+      res.status(500).json({ 
+        error: 'Failed to cancel docking job',
         details: error.message 
       });
     }

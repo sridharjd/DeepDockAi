@@ -10,7 +10,7 @@ import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { useProteins, useCreateProtein, useUpdateProtein, useDeleteProtein } from '@/hooks/useProteins';
-import { Atom, Upload, FileText, Database, Trash2, Eye, Settings, Grid3X3, CheckCircle, Clock, XCircle } from 'lucide-react';
+import { Atom, Upload, FileText, Database, Trash2, Eye, Settings, Grid3X3, CheckCircle, Clock, XCircle, ArrowRight } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import GridSetupModal from '@/components/GridSetupModal';
 import Viewer3DModal from '@/components/Viewer3DModal';
@@ -563,12 +563,42 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                         />
                         <Label>Select All</Label>
                       </div>
-                      {selectedProteins.length > 0 && (
-                        <Button variant="destructive" size="sm" onClick={handleDeleteSelected}>
-                          <Trash2 className="h-4 w-4 mr-2" />
-                          Delete Selected ({selectedProteins.length})
+                      <div className="flex space-x-2">
+                        <Button 
+                          variant="outline" 
+                          size="sm" 
+                          onClick={() => {
+                            // Move selected proteins to docking
+                            const selectedReadyProteins = proteins?.filter(p => 
+                              p.preparation_status === 'completed' && 
+                              selectedProteins.includes(p.id)
+                            ) || [];
+                            if (selectedReadyProteins.length > 0) {
+                              // Update selected state for docking
+                              selectedReadyProteins.forEach(protein => {
+                                updateProteinMutation.mutate({
+                                  id: protein.id,
+                                  data: { selected: true }
+                                });
+                              });
+                              toast({
+                                title: "Success",
+                                description: `${selectedReadyProteins.length} protein(s) moved to docking`,
+                              });
+                            }
+                          }}
+                          disabled={selectedProteins.length === 0}
+                        >
+                          <ArrowRight className="h-4 w-4 mr-2" />
+                          Move to Docking ({selectedProteins.length})
                         </Button>
-                      )}
+                        {selectedProteins.length > 0 && (
+                          <Button variant="destructive" size="sm" onClick={handleDeleteSelected}>
+                            <Trash2 className="h-4 w-4 mr-2" />
+                            Delete Selected ({selectedProteins.length})
+                          </Button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="space-y-2">

@@ -155,10 +155,22 @@ def prepare_with_openbabel(input_file, output_file, settings):
         if not pdbqt_content:
             raise Exception("OpenBabel produced empty output")
         
+        # Convert PDBQT back to SMILES to get the prepared SMILES
+        temp_smiles_file = output_file + '.smi'
+        smiles_cmd = [obabel_path, output_file, '-O', temp_smiles_file, '-osmi']
+        smiles_result = subprocess.run(smiles_cmd, capture_output=True, text=True, timeout=30)
+        
+        prepared_smiles = None
+        if smiles_result.returncode == 0 and os.path.exists(temp_smiles_file):
+            with open(temp_smiles_file, 'r') as f:
+                prepared_smiles = f.read().strip()
+            os.remove(temp_smiles_file)
+        
         return {
             'pdbqt_content': pdbqt_content,
             'warnings': result.stderr if 'Warning' in result.stderr else '',
-            'stdout': result.stdout
+            'stdout': result.stdout,
+            'prepared_smiles': prepared_smiles
         }
         
     except subprocess.TimeoutExpired:
@@ -191,7 +203,8 @@ def process_ligand(ligand_data, preparation_settings):
             return {
                 'status': 'success',
                 'properties': properties,
-                'warnings': ''
+                'warnings': '',
+                'prepared_smiles': smiles
             }
 
         # Check if OpenBabel is available if not just calculating properties
@@ -201,7 +214,8 @@ def process_ligand(ligand_data, preparation_settings):
                 return {
                     'status': 'error',
                     'error': 'OpenBabel is not installed or not in PATH. Please install OpenBabel and ensure it\'s in your system PATH.',
-                    'properties': properties
+                    'properties': properties,
+                    'prepared_smiles': smiles
                 }
 
         # Create temporary files if not just calculating properties
@@ -250,11 +264,15 @@ def process_ligand(ligand_data, preparation_settings):
                 'status': 'success',
                 'properties': properties, # Include properties regardless if calculated
                 'warnings': '',
-                'pdbqt_content': None
+                'pdbqt_content': None,
+                'prepared_smiles': smiles  # Default to original SMILES
             }
             if prep_result:
                 result['pdbqt_content'] = prep_result['pdbqt_content']
                 result['warnings'] = prep_result.get('warnings', '')
+                # Use the prepared SMILES from OpenBabel if available
+                if prep_result.get('prepared_smiles'):
+                    result['prepared_smiles'] = prep_result['prepared_smiles']
 
             return result
 
@@ -269,7 +287,8 @@ def process_ligand(ligand_data, preparation_settings):
         return {
             'status': 'error',
             'error': str(e),
-            'properties': properties if 'properties' in locals() else {}
+            'properties': properties if 'properties' in locals() else {},
+            'prepared_smiles': smiles if 'smiles' in locals() else None
         }
 
 def main():

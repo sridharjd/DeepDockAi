@@ -1,4 +1,3 @@
-
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
@@ -60,6 +59,31 @@ export const useRunDocking = () => {
         variant: "destructive",
         title: "Docking Failed",
         description: error.message || "Failed to start docking",
+      });
+    },
+  });
+};
+
+export const useCancelDocking = () => {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  
+  return useMutation({
+    mutationFn: (jobId: string) => {
+      return apiClient.cancelDockingJob(jobId);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['docking-results'] });
+      toast({
+        title: "Docking Cancelled",
+        description: "The docking job has been cancelled successfully",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        variant: "destructive",
+        title: "Cancellation Failed",
+        description: error.message || "Failed to cancel docking job",
       });
     },
   });

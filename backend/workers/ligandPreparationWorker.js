@@ -70,7 +70,7 @@ async function run() {
     await fs.writeFile(inputFile, ligand.smiles_string);
 
     // Step: Prepare ligand using OpenBabel
-    let command = `obabel ${inputFile} -O ${prepOutputFile}`;
+    let command = `obabel -ismi ${inputFile} -o ${preparation_settings.output_format?.toLowerCase() || 'pdbqt'} -O ${prepOutputFile}`;
     if (preparation_settings.remove_water) {
       command += ' --delete="water"';
     }
@@ -86,9 +86,6 @@ async function run() {
     }
     if (preparation_settings.optimize_geometry) {
       command += ' --gen3d --ff MMFF94';
-    }
-    if (preparation_settings.output_format === 'PDBQT') {
-      command += ' -f';
     }
 
     console.log('Executing OpenBabel command for preparation:', command);

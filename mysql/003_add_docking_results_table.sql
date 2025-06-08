@@ -1,4 +1,3 @@
-
 -- Create docking_results table to store docking job results
 CREATE TABLE IF NOT EXISTS docking_results (
   id VARCHAR(36) PRIMARY KEY,
@@ -6,6 +5,8 @@ CREATE TABLE IF NOT EXISTS docking_results (
   ligand_id VARCHAR(36) NOT NULL,
   status ENUM('running', 'completed', 'failed') NOT NULL DEFAULT 'running',
   progress INT DEFAULT 0,
+  current_step VARCHAR(50) NULL,
+  step_message TEXT NULL,
   binding_affinity DECIMAL(8,3) NULL,
   output_pdbqt LONGTEXT NULL,
   pose_data JSON NULL,

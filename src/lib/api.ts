@@ -148,6 +148,10 @@ class ApiClient {
     return this.request<void>(`/docking/${id}`, { method: 'DELETE' });
   }
 
+  async cancelDockingJob(id: string) {
+    return this.request<void>(`/docking/${id}/cancel`, { method: 'POST' });
+  }
+
   async runDocking(data: { protein_ids: string[]; ligand_ids: string[]; docking_settings: any }) {
     return this.request<any>('/docking/run', {
       method: 'POST',
