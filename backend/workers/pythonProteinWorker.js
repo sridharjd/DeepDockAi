@@ -1,4 +1,3 @@
-
 const { parentPort, workerData } = require('worker_threads');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -6,45 +5,64 @@ const path = require('path');
 const { protein, preparation_settings } = workerData;
 
 async function run() {
+  console.log('[Python Worker] Starting protein processing');
+  console.log('[Python Worker] Protein data:', JSON.stringify(protein, null, 2));
+  console.log('[Python Worker] Preparation settings:', JSON.stringify(preparation_settings, null, 2));
+
   try {
     const pythonScript = path.join(__dirname, '../python/protein_processor.py');
+    console.log('[Python Worker] Python script path:', pythonScript);
     
     // Prepare arguments
-    const proteinJson = JSON.stringify(protein);
-    const settingsJson = JSON.stringify(preparation_settings);
+    const inputData = {
+      protein_data: protein,
+      preparation_settings: preparation_settings
+    };
     
+    console.log('[Python Worker] Spawning Python process');
     // Spawn Python process
-    const pythonProcess = spawn('python3', [
+    const pythonProcess = spawn('C:\\Users\\mukes\\miniconda3\\envs\\openbabel_env\\python.exe', [
       pythonScript,
-      '--protein', proteinJson,
-      '--settings', settingsJson
+      JSON.stringify(inputData)
     ], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      timeout: 600000 // 10 minutes timeout
+      env: {
+        ...process.env,
+        CONDA_PREFIX: 'C:\\Users\\mukes\\miniconda3\\envs\\openbabel_env'
+      }
     });
 
     let stdout = '';
     let stderr = '';
 
     pythonProcess.stdout.on('data', (data) => {
-      stdout += data.toString();
+      const output = data.toString();
+      console.log('[Python Worker] Python stdout:', output);
+      stdout += output;
     });
 
     pythonProcess.stderr.on('data', (data) => {
-      stderr += data.toString();
+      const error = data.toString();
+      console.error('[Python Worker] Python stderr:', error);
+      stderr += error;
     });
 
     pythonProcess.on('close', (code) => {
+      console.log(`[Python Worker] Python process exited with code ${code}`);
       try {
         if (code !== 0) {
+          console.error('[Python Worker] Python process failed:', stderr);
           throw new Error(`Python process exited with code ${code}: ${stderr}`);
         }
 
         // Parse the JSON result from Python
+        console.log('[Python Worker] Parsing Python output');
         const result = JSON.parse(stdout.trim());
+        console.log('[Python Worker] Processing result:', result);
         
         parentPort.postMessage(result);
       } catch (error) {
+        console.error('[Python Worker] Error processing Python output:', error);
         parentPort.postMessage({
           status: 'error',
           error: error.message,
@@ -55,6 +73,7 @@ async function run() {
     });
 
     pythonProcess.on('error', (error) => {
+      console.error('[Python Worker] Failed to start Python process:', error);
       parentPort.postMessage({
         status: 'error',
         error: `Failed to start Python process: ${error.message}`,
@@ -64,7 +83,7 @@ async function run() {
     });
 
   } catch (error) {
-    console.error('Python protein worker error:', error.message);
+    console.error('[Python Worker] Worker error:', error);
     parentPort.postMessage({
       status: 'error',
       error: error.message,

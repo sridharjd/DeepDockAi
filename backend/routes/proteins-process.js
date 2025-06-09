@@ -1,168 +1,142 @@
-
 const express = require('express');
-const mysql = require('mysql2/promise');
 const { Worker } = require('worker_threads');
 const path = require('path');
 const authenticateToken = require('../middleware/auth');
+const { pool } = require('../config/database');
 
 const router = express.Router();
 
-const dbConfig = {
-  host: process.env.DB_HOST || 'localhost',
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || 'newpass123',
-  database: process.env.DB_NAME || 'moldock_pro',
-  port: process.env.DB_PORT || 3306,
-};
-
-// Process proteins with Python
-router.post('/process', authenticateToken, async (req, res) => {
-  try {
+// Process proteins
+router.post('/process', async (req, res) => {
+    console.log('[Protein Processing] Starting protein processing request');
+    console.log('[Protein Processing] Request body:', JSON.stringify(req.body, null, 2));
+    
     const { protein_ids, preparation_settings } = req.body;
     
     if (!protein_ids || !Array.isArray(protein_ids) || protein_ids.length === 0) {
-      return res.status(400).json({ error: 'protein_ids array is required' });
+        console.error('[Protein Processing] Invalid protein_ids:', protein_ids);
+        return res.status(400).json({ error: 'Invalid protein_ids' });
     }
-
-    const pool = mysql.createPool(dbConfig);
     
-    // Get proteins from database
-    const placeholders = protein_ids.map(() => '?').join(',');
-    const [proteins] = await pool.execute(
-      `SELECT * FROM proteins WHERE id IN (${placeholders}) AND created_by = ?`,
-      [...protein_ids, req.user.id]
-    );
-
-    if (proteins.length === 0) {
-      await pool.end();
-      return res.status(404).json({ error: 'No proteins found' });
-    }
-
-    const results = [];
-    const errors = [];
-
-    // Process each protein
-    for (const protein of proteins) {
-      try {
-        console.log(`Processing protein ${protein.id}: ${protein.name}`);
-        
-        // Create worker to run Python script
-        const workerResult = await new Promise((resolve, reject) => {
-          const worker = new Worker(path.join(__dirname, '../workers/pythonProteinWorker.js'), {
-            workerData: {
-              protein: {
-                id: protein.id,
-                name: protein.name,
-                sequence: protein.sequence,
-                pdb_id: protein.pdb_id
-              },
-              preparation_settings: preparation_settings || {}
-            }
-          });
-
-          const timeout = setTimeout(() => {
-            worker.terminate();
-            reject(new Error('Processing timeout'));
-          }, 300000); // 5 minutes timeout
-
-          worker.on('message', (result) => {
-            clearTimeout(timeout);
-            resolve(result);
-          });
-
-          worker.on('error', (error) => {
-            clearTimeout(timeout);
-            reject(error);
-          });
-
-          worker.on('exit', (code) => {
-            clearTimeout(timeout);
-            if (code !== 0) {
-              reject(new Error(`Worker stopped with exit code ${code}`));
-            }
-          });
-        });
-
-        if (workerResult.status === 'success') {
-          // Update protein in database with prepared content
-          await pool.execute(
-            `UPDATE proteins SET 
-             prepared_sequence = ?, 
-             preparation_status = 'completed',
-             preparation_settings = ?,
-             updated_at = NOW()
-             WHERE id = ?`,
-            [
-              workerResult.pdbqt_content || null,
-              JSON.stringify(preparation_settings),
-              protein.id
-            ]
-          );
-
-          results.push({
-            protein_id: protein.id,
-            status: 'success',
-            pdbqt_content: workerResult.pdbqt_content,
-            analysis: workerResult.analysis || {},
-            warnings: workerResult.warnings || ''
-          });
-        } else {
-          // Update protein status to failed
-          await pool.execute(
-            `UPDATE proteins SET 
-             preparation_status = 'failed',
-             updated_at = NOW()
-             WHERE id = ?`,
-            [protein.id]
-          );
-
-          errors.push({
-            protein_id: protein.id,
-            error: workerResult.error || 'Unknown error'
-          });
-        }
-
-      } catch (error) {
-        console.error(`Error processing protein ${protein.id}:`, error);
-        
-        // Update protein status to failed
-        await pool.execute(
-          `UPDATE proteins SET 
-           preparation_status = 'failed',
-           updated_at = NOW()
-           WHERE id = ?`,
-          [protein.id]
+    try {
+        console.log('[Protein Processing] Fetching proteins from database:', protein_ids);
+        const [proteins] = await pool.execute(
+            `SELECT * FROM proteins WHERE id IN (${protein_ids.map(() => '?').join(',')})`,
+            protein_ids
         );
-
-        errors.push({
-          protein_id: protein.id,
-          error: error.message
-        });
-      }
+        console.log('[Protein Processing] Found proteins:', proteins.length);
+        
+        if (proteins.length === 0) {
+            console.error('[Protein Processing] No proteins found for IDs:', protein_ids);
+            return res.status(404).json({ error: 'No proteins found' });
+        }
+        
+        const summary = { total: proteins.length, successful: 0, failed: 0 };
+        
+        for (const protein of proteins) {
+            console.log(`[Protein Processing] Processing protein ${protein.id}: ${protein.name}`);
+            console.log('[Protein Processing] Protein data:', JSON.stringify(protein, null, 2));
+            console.log('[Protein Processing] Preparation settings:', JSON.stringify(preparation_settings, null, 2));
+            
+            try {
+                // Create worker
+                console.log(`[Protein Processing] Creating worker for protein: ${protein.id}`);
+                const worker = new Worker(path.join(__dirname, '../workers/pythonProteinWorker.js'), {
+                    workerData: {
+                        protein,
+                        preparation_settings
+                    }
+                });
+                
+                // Handle worker messages
+                worker.on('message', async (message) => {
+                    console.log(`[Protein Processing] Worker message for protein ${protein.id}:`, message);
+                    
+                    if (message.status === 'success') {
+                        try {
+                            // Update protein in database
+                            await pool.execute(
+                                `UPDATE proteins 
+                                 SET preparation_status = ?, 
+                                     preparation_settings = ?,
+                                     prepared_pdbqt = ?,
+                                     updated_at = NOW()
+                                 WHERE id = ?`,
+                                [
+                                    message.status === 'success' ? 'completed' : 'failed',
+                                    JSON.stringify(preparation_settings),
+                                    message.prepared_pdbqt || null,  // Ensure null if undefined
+                                    protein.id
+                                ]
+                            );
+                            
+                            console.log(`[Protein Processing] Successfully processed protein ${protein.id}`);
+                            summary.successful++;
+                            
+                        } catch (error) {
+                            console.error(`[Protein Processing] Database update failed for protein ${protein.id}:`, error);
+                            summary.failed++;
+                        }
+                    } else {
+                        console.error(`[Protein Processing] Failed to process protein ${protein.id}:`, message.error);
+                        summary.failed++;
+                        
+                        // Update protein status to failed
+                        await pool.execute(
+                            `UPDATE proteins 
+                            SET preparation_status = 'failed',
+                                preparation_status_details = ?,
+                                updated_at = CURRENT_TIMESTAMP
+                            WHERE id = ?`,
+                            [JSON.stringify({ error: message.error }), protein.id]
+                        );
+                    }
+                });
+                
+                // Handle worker errors
+                worker.on('error', async (error) => {
+                    console.error(`[Protein Processing] Worker error for protein ${protein.id}:`, error);
+                    summary.failed++;
+                    
+                    // Update protein status to failed
+                    await pool.execute(
+                        `UPDATE proteins 
+                        SET preparation_status = 'failed',
+                            preparation_status_details = ?,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?`,
+                        [JSON.stringify({ error: error.message }), protein.id]
+                    );
+                });
+                
+                // Handle worker exit
+                worker.on('exit', (code) => {
+                    console.log(`[Protein Processing] Worker exit for protein ${protein.id} with code:`, code);
+                });
+                
+            } catch (error) {
+                console.error(`[Protein Processing] Error processing protein ${protein.id}:`, error);
+                summary.failed++;
+                
+                // Update protein status to failed
+                await pool.execute(
+                    `UPDATE proteins 
+                    SET preparation_status = 'failed',
+                        preparation_status_details = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?`,
+                    [JSON.stringify({ error: error.message }), protein.id]
+                );
+            }
+        }
+        
+        console.log('[Protein Processing] Processing complete. Summary:', summary);
+        res.json({ status: 'success', summary });
+        
+    } catch (error) {
+        console.error('[Protein Processing] Error:', error);
+        res.status(500).json({ error: error.message });
     }
-
-    await pool.end();
-
-    // Return results
-    const response = {
-      results: results,
-      errors: errors,
-      summary: {
-        total: protein_ids.length,
-        successful: results.length,
-        failed: errors.length
-      }
-    };
-
-    res.json(response);
-
-  } catch (error) {
-    console.error('Protein processing error:', error);
-    res.status(500).json({ 
-      error: 'Failed to process proteins',
-      details: error.message 
-    });
-  }
 });
 
 module.exports = router;

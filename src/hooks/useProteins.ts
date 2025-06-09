@@ -1,4 +1,3 @@
-
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api';
 import { useAuth } from '@/contexts/AuthContext';
@@ -55,7 +54,12 @@ export const useProteins = () => {
   
   return useQuery<Protein[]>({
     queryKey: ['proteins', user?.id],
-    queryFn: () => apiClient.getProteins(),
+    queryFn: async () => {
+      console.log('[useProteins] Fetching proteins for user:', user?.id);
+      const proteins = await apiClient.getProteins();
+      console.log('[useProteins] Fetched proteins:', proteins);
+      return proteins;
+    },
     enabled: !!user,
     refetchInterval: 5000,
   });
@@ -67,11 +71,15 @@ export const useCreateProtein = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: (protein: any) => {
+    mutationFn: async (protein: any) => {
+      console.log('[useCreateProtein] Creating protein:', protein);
       if (!user) throw new Error('User not authenticated');
-      return apiClient.createProtein(protein);
+      const result = await apiClient.createProtein(protein);
+      console.log('[useCreateProtein] Protein created:', result);
+      return result;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      console.log('[useCreateProtein] Success:', data);
       queryClient.invalidateQueries({ queryKey: ['proteins'] });
       toast({
         title: "Success",
@@ -79,6 +87,7 @@ export const useCreateProtein = () => {
       });
     },
     onError: (error) => {
+      console.error('[useCreateProtein] Error:', error);
       toast({
         variant: "destructive",
         title: "Error",
@@ -93,10 +102,14 @@ export const useDeleteProtein = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: (id: string) => {
-      return apiClient.deleteProtein(id);
+    mutationFn: async (id: string) => {
+      console.log('[useDeleteProtein] Deleting protein:', id);
+      const result = await apiClient.deleteProtein(id);
+      console.log('[useDeleteProtein] Protein deleted:', result);
+      return result;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      console.log('[useDeleteProtein] Success:', data);
       queryClient.invalidateQueries({ queryKey: ['proteins'] });
       toast({
         title: "Success",
@@ -104,6 +117,7 @@ export const useDeleteProtein = () => {
       });
     },
     onError: (error: Error) => {
+      console.error('[useDeleteProtein] Error:', error);
       toast({
         variant: "destructive",
         title: "Error",
@@ -118,10 +132,14 @@ export const useUpdateProtein = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Partial<Protein> }) => {
-      return apiClient.updateProtein(id, data);
+    mutationFn: async ({ id, data }: { id: string; data: Partial<Protein> }) => {
+      console.log('[useUpdateProtein] Updating protein:', { id, data });
+      const result = await apiClient.updateProtein(id, data);
+      console.log('[useUpdateProtein] Protein updated:', result);
+      return result;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      console.log('[useUpdateProtein] Success:', data);
       queryClient.invalidateQueries({ queryKey: ['proteins'] });
       toast({
         title: "Success",
@@ -129,6 +147,7 @@ export const useUpdateProtein = () => {
       });
     },
     onError: (error: Error) => {
+      console.error('[useUpdateProtein] Error:', error);
       toast({
         variant: "destructive",
         title: "Error",

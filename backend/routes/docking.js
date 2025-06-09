@@ -1,21 +1,13 @@
 const express = require('express');
-const mysql = require('mysql2/promise');
 const { Worker } = require('worker_threads');
 const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 const authenticateToken = require('../middleware/auth');
+const { pool } = require('../config/database');
 
 module.exports = (io) => {
   const router = express.Router();
   
-  const dbConfig = {
-    host: process.env.DB_HOST || 'localhost',
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || 'newpass123',
-    database: process.env.DB_NAME || 'moldock_pro',
-    port: process.env.DB_PORT || 3306,
-  };
-
   // Run docking job
   router.post('/run', authenticateToken, async (req, res) => {
     try {
@@ -28,8 +20,6 @@ module.exports = (io) => {
       if (!ligand_ids || !Array.isArray(ligand_ids) || ligand_ids.length === 0) {
         return res.status(400).json({ error: 'ligand_ids array is required' });
       }
-
-      const pool = mysql.createPool(dbConfig);
       
       // Get proteins and ligands from database
       const proteinPlaceholders = protein_ids.map(() => '?').join(',');
@@ -46,12 +36,10 @@ module.exports = (io) => {
       );
 
       if (proteins.length === 0) {
-        await pool.end();
         return res.status(404).json({ error: 'No prepared proteins found' });
       }
 
       if (ligands.length === 0) {
-        await pool.end();
         return res.status(404).json({ error: 'No prepared ligands found' });
       }
 
@@ -64,14 +52,22 @@ module.exports = (io) => {
           try {
             console.log(`Running docking: ${protein.name} vs ${ligand.name}`);
             
-            // Create docking job record
+            // Create job record
             const jobId = uuidv4();
             await pool.execute(
-              `INSERT INTO docking_results (
-                id, protein_id, ligand_id, status, progress, 
-                docking_settings, created_by, created_at, updated_at
-              ) VALUES (?, ?, ?, 'running', 0, ?, ?, NOW(), NOW())`,
-              [jobId, protein.id, ligand.id, JSON.stringify(docking_settings), req.user.id]
+              `INSERT INTO jobs (
+                id, name, description, job_type, status, progress,
+                protein_id, ligand_id, docking_settings, created_by, created_at, updated_at
+              ) VALUES (?, ?, ?, 'docking', 'running', 0, ?, ?, ?, ?, NOW(), NOW())`,
+              [
+                jobId,
+                `Docking ${protein.name} vs ${ligand.name}`,
+                `Docking job for protein ${protein.name} and ligand ${ligand.name}`,
+                protein.id,
+                ligand.id,
+                JSON.stringify(docking_settings),
+                req.user.id
+              ]
             );
 
             // Emit job start event
@@ -89,7 +85,7 @@ module.exports = (io) => {
                   protein: {
                     id: protein.id,
                     name: protein.name,
-                    prepared_sequence: protein.prepared_sequence,
+                    prepared_pdbqt: protein.prepared_pdbqt,
                     grid_settings: protein.grid_settings
                   },
                   ligand: {
@@ -102,182 +98,255 @@ module.exports = (io) => {
                 }
               });
 
-              const timeout = setTimeout(() => {
-                worker.terminate();
-                reject(new Error('Docking timeout'));
-              }, 1800000); // 30 minutes timeout
-
-              worker.on('message', (message) => {
+              worker.on('message', async (message) => {
+                console.log(`Worker message for job ${jobId}:`, message);
+                
                 if (message.type === 'progress') {
-                  // Update progress in database
-                  pool.execute(
-                    `UPDATE docking_results SET 
-                     progress = ?,
-                     current_step = ?,
-                     step_message = ?,
-                     updated_at = NOW()
+                  try {
+                    // Update progress in database
+                    await pool.execute(
+                      `UPDATE jobs 
+                       SET progress = ?,
+                           status = 'running',
+                           updated_at = NOW()
+                       WHERE id = ?`,
+                      [message.progress || 0, jobId]
+                    );
+
+                    // Emit progress event
+                    io.emit('docking_progress', {
+                      jobId,
+                      progress: message.progress || 0,
+                      step: message.step || 'unknown',
+                      message: message.message || 'Processing...'
+                    });
+                  } catch (error) {
+                    console.error(`Failed to update progress for job ${jobId}:`, error);
+                  }
+                } else if (message.status === 'success') {
+                  try {
+                    // Update job status
+                    await pool.execute(
+                      `UPDATE jobs 
+                       SET status = 'completed',
+                           progress = 100,
+                           binding_affinity = ?,
+                           result_file_path = ?,
+                           completed_at = NOW(),
+                           updated_at = NOW()
+                       WHERE id = ?`,
+                      [
+                        message.binding_affinity || null,
+                        message.result_file_path || null,
+                        jobId
+                      ]
+                    );
+
+                    // Insert job results
+                    if (message.poses && message.poses.length > 0) {
+                      for (const pose of message.poses) {
+                        await pool.execute(
+                          `INSERT INTO job_results (
+                            job_id, pose_rank, binding_affinity, rmsd,
+                            ligand_efficiency, interaction_data, pose_file_path
+                          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+                          [
+                            jobId,
+                            pose.rank || 0,
+                            pose.binding_affinity || null,
+                            pose.rmsd || null,
+                            pose.ligand_efficiency || null,
+                            pose.interactions ? JSON.stringify(pose.interactions) : null,
+                            pose.pose_file_path || null
+                          ]
+                        );
+                      }
+                    }
+
+                    resolve(message);
+                  } catch (error) {
+                    console.error(`Database update failed for job ${jobId}:`, error);
+                    reject(error);
+                  }
+                } else {
+                  // Update job status to failed
+                  await pool.execute(
+                    `UPDATE jobs 
+                     SET status = 'failed',
+                         error_message = ?,
+                         completed_at = NOW(),
+                         updated_at = NOW()
                      WHERE id = ?`,
-                    [message.progress, message.step, message.message, jobId]
+                    [message.error || 'Unknown error', jobId]
                   );
-
-                  // Emit progress event
-                  io.emit('docking_progress', {
-                    jobId,
-                    progress: message.progress,
-                    step: message.step,
-                    message: message.message
-                  });
-                } else if (message.type === 'result') {
-                  clearTimeout(timeout);
-                  resolve(message);
-                } else if (message.type === 'error') {
-                  clearTimeout(timeout);
-                  reject(new Error(message.error));
+                  reject(new Error(message.error || 'Unknown error'));
                 }
               });
 
-              worker.on('error', (error) => {
-                clearTimeout(timeout);
+              worker.on('error', async (error) => {
+                console.error(`Worker error for job ${jobId}:`, error);
+                // Update job status to failed
+                await pool.execute(
+                  `UPDATE jobs 
+                   SET status = 'failed',
+                       error_message = ?,
+                       completed_at = NOW(),
+                       updated_at = NOW()
+                   WHERE id = ?`,
+                  [error.message || 'Unknown error', jobId]
+                );
                 reject(error);
-              });
-
-              worker.on('exit', (code) => {
-                clearTimeout(timeout);
-                if (code !== 0) {
-                  reject(new Error(`Worker stopped with exit code ${code}`));
-                }
               });
             });
 
-            if (workerResult.status === 'success') {
-              // Update docking result in database
-              await pool.execute(
-                `UPDATE docking_results SET 
-                 status = 'completed',
-                 progress = 100,
-                 binding_affinity = ?,
-                 output_pdbqt = ?,
-                 pose_data = ?,
-                 completed_at = NOW(),
-                 updated_at = NOW()
-                 WHERE id = ?`,
-                [
-                  workerResult.binding_affinity,
-                  workerResult.output_pdbqt,
-                  JSON.stringify(workerResult.poses || []),
-                  jobId
-                ]
-              );
-
-              // Emit completion event
-              io.emit('docking_completed', { 
-                jobId, 
-                bindingAffinity: workerResult.binding_affinity 
-              });
-
-              results.push({
-                job_id: jobId,
-                protein_id: protein.id,
-                ligand_id: ligand.id,
-                protein_name: protein.name,
-                ligand_name: ligand.name,
-                status: 'success',
-                binding_affinity: workerResult.binding_affinity,
-                poses: workerResult.poses || []
-              });
-            } else {
-              // Update job status to failed
-              await pool.execute(
-                `UPDATE docking_results SET 
-                 status = 'failed',
-                 progress = 0,
-                 error_message = ?,
-                 updated_at = NOW()
-                 WHERE id = ?`,
-                [workerResult.error || 'Unknown error', jobId]
-              );
-
-              // Emit failure event
-              io.emit('docking_failed', { 
-                jobId, 
-                error: workerResult.error 
-              });
-
-              errors.push({
-                job_id: jobId,
-                protein_id: protein.id,
-                ligand_id: ligand.id,
-                error: workerResult.error || 'Unknown error'
-              });
-            }
+            results.push({
+              jobId,
+              protein: protein.name,
+              ligand: ligand.name,
+              status: 'success'
+            });
 
           } catch (error) {
-            console.error(`Error in docking ${protein.name} vs ${ligand.name}:`, error);
-            
+            console.error(`Error running docking for ${protein.name} vs ${ligand.name}:`, error);
             errors.push({
-              protein_id: protein.id,
-              ligand_id: ligand.id,
+              protein: protein.name,
+              ligand: ligand.name,
               error: error.message
             });
           }
         }
       }
 
-      await pool.end();
-
-      // Return results
-      const response = {
-        results: results,
-        errors: errors,
-        summary: {
-          total_combinations: proteins.length * ligands.length,
-          successful: results.length,
-          failed: errors.length
-        }
-      };
-
-      res.json(response);
+      res.json({ 
+        status: 'success', 
+        results,
+        errors: errors.length > 0 ? errors : undefined
+      });
 
     } catch (error) {
-      console.error('Docking error:', error);
+      console.error('Error:', error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Get docking results
+  router.get('/results', authenticateToken, async (req, res) => {
+    try {
+      // First check if the jobs table exists and has the required columns
+      const [tables] = await pool.execute(
+        `SELECT TABLE_NAME, COLUMN_NAME 
+         FROM INFORMATION_SCHEMA.COLUMNS 
+         WHERE TABLE_SCHEMA = 'moldock_pro' 
+         AND TABLE_NAME = 'jobs'`
+      );
+
+      if (tables.length === 0) {
+        return res.status(500).json({ 
+          error: 'Database schema error: jobs table not found. Please run database migrations.' 
+        });
+      }
+
+      const requiredColumns = ['protein_id', 'ligand_id', 'job_type', 'created_by'];
+      const missingColumns = requiredColumns.filter(col => 
+        !tables.some(t => t.COLUMN_NAME === col)
+      );
+
+      if (missingColumns.length > 0) {
+        return res.status(500).json({ 
+          error: `Database schema error: Missing columns in jobs table: ${missingColumns.join(', ')}` 
+        });
+      }
+
+      const [results] = await pool.execute(
+        `SELECT j.*, p.name as protein_name, l.name as ligand_name,
+                (SELECT COUNT(*) FROM job_results WHERE job_id = j.id) as pose_count
+         FROM jobs j
+         LEFT JOIN proteins p ON j.protein_id = p.id
+         LEFT JOIN ligands l ON j.ligand_id = l.id
+         WHERE j.created_by = ? AND j.job_type = 'docking'
+         ORDER BY j.created_at DESC`,
+        [req.user.id]
+      );
+      res.json(results);
+    } catch (error) {
+      console.error('Get docking results error:', error);
       res.status(500).json({ 
-        error: 'Failed to run docking',
-        details: error.message 
+        error: error.message,
+        details: error.sqlMessage || 'Database error occurred'
+      });
+    }
+  });
+
+  // Get specific docking result with poses
+  router.get('/results/:id', authenticateToken, async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      // Get the job
+      const [jobs] = await pool.execute(
+        `SELECT j.*, p.name as protein_name, l.name as ligand_name
+         FROM jobs j
+         LEFT JOIN proteins p ON j.protein_id = p.id
+         LEFT JOIN ligands l ON j.ligand_id = l.id
+         WHERE j.id = ? AND j.created_by = ? AND j.job_type = 'docking'`,
+        [id, req.user.id]
+      );
+
+      if (jobs.length === 0) {
+        return res.status(404).json({ error: 'Docking job not found' });
+      }
+
+      const job = jobs[0];
+
+      // Get the poses
+      const [poses] = await pool.execute(
+        `SELECT * FROM job_results 
+         WHERE job_id = ? 
+         ORDER BY pose_rank ASC`,
+        [id]
+      );
+
+      res.json({
+        ...job,
+        poses
+      });
+
+    } catch (error) {
+      console.error('Get docking result error:', error);
+      res.status(500).json({ 
+        error: error.message,
+        details: error.sqlMessage || 'Database error occurred'
       });
     }
   });
 
   // Cancel docking job
-  router.post('/:id/cancel', authenticateToken, async (req, res) => {
+  router.post('/cancel/:id', authenticateToken, async (req, res) => {
     try {
       const { id } = req.params;
-      const pool = mysql.createPool(dbConfig);
 
       // Get the job
       const [jobs] = await pool.execute(
-        'SELECT * FROM docking_results WHERE id = ? AND created_by = ?',
+        `SELECT * FROM jobs 
+         WHERE id = ? AND created_by = ? AND job_type = 'docking'`,
         [id, req.user.id]
       );
 
       if (jobs.length === 0) {
-        await pool.end();
         return res.status(404).json({ error: 'Docking job not found' });
       }
 
       const job = jobs[0];
 
       if (job.status !== 'running') {
-        await pool.end();
         return res.status(400).json({ error: 'Can only cancel running jobs' });
       }
 
-      // Update job status to failed
+      // Update job status
       await pool.execute(
-        `UPDATE docking_results SET 
-         status = 'failed',
-         progress = 0,
-         error_message = 'Job cancelled by user',
-         updated_at = NOW()
+        `UPDATE jobs 
+         SET status = 'cancelled',
+             updated_at = NOW()
          WHERE id = ?`,
         [id]
       );
@@ -285,36 +354,11 @@ module.exports = (io) => {
       // Emit cancellation event
       io.emit('docking_cancelled', { jobId: id });
 
-      await pool.end();
       res.json({ message: 'Docking job cancelled successfully' });
 
     } catch (error) {
-      console.error('Cancel docking error:', error);
-      res.status(500).json({ 
-        error: 'Failed to cancel docking job',
-        details: error.message 
-      });
-    }
-  });
-
-  // Get docking results
-  router.get('/results', authenticateToken, async (req, res) => {
-    try {
-      const pool = mysql.createPool(dbConfig);
-      const [results] = await pool.execute(
-        `SELECT dr.*, p.name as protein_name, l.name as ligand_name 
-         FROM docking_results dr
-         JOIN proteins p ON dr.protein_id = p.id
-         JOIN ligands l ON dr.ligand_id = l.id
-         WHERE dr.created_by = ? 
-         ORDER BY dr.created_at DESC`,
-        [req.user.id]
-      );
-      await pool.end();
-      res.json(results);
-    } catch (error) {
-      console.error('Get docking results error:', error);
-      res.status(500).json({ error: 'Failed to fetch docking results' });
+      console.error('Cancel docking job error:', error);
+      res.status(500).json({ error: error.message });
     }
   });
 

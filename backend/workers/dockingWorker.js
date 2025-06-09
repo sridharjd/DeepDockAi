@@ -75,8 +75,11 @@ async function runDocking() {
     // Write protein PDBQT file
     const proteinFile = path.join(tempDir, 'protein.pdbqt');
     console.log('Writing protein file:', proteinFile);
-    console.log('Protein sequence length:', protein.prepared_sequence.length);
-    fs.writeFileSync(proteinFile, protein.prepared_sequence);
+    if (!protein.prepared_pdbqt) {
+      throw new Error('No prepared PDBQT content available for protein');
+    }
+    console.log('Protein PDBQT content length:', protein.prepared_pdbqt.length);
+    fs.writeFileSync(proteinFile, protein.prepared_pdbqt);
     logProgress('setup', 20, 'Protein PDBQT file created');
     
     // Prepare ligand PDBQT file

@@ -9,22 +9,56 @@ const dbConfig = {
   database: process.env.DB_NAME || 'moldock_pro',
   waitForConnections: true,
   connectionLimit: 50,
-  queueLimit: 0
+  queueLimit: 0,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 0
 };
 
-const pool = mysql.createPool(dbConfig);
+let pool = null;
+
+const createPool = () => {
+  if (pool) {
+    try {
+      pool.end();
+    } catch (error) {
+      console.error('Error closing existing pool:', error);
+    }
+  }
+  pool = mysql.createPool(dbConfig);
+  return pool;
+};
 
 // Test database connection
 const testConnection = async () => {
   try {
+    if (!pool) {
+      pool = createPool();
+    }
     const connection = await pool.getConnection();
     console.log('✅ Database connected successfully');
     connection.release();
   } catch (error) {
     console.error('❌ Database connection failed:', error.message);
-    process.exit(1);
+    // Try to recreate the pool
+    pool = createPool();
+    throw error;
   }
 };
+
+// Handle pool errors
+const handlePoolError = (error) => {
+  console.error('Database pool error:', error);
+  if (error.code === 'PROTOCOL_CONNECTION_LOST' || 
+      error.code === 'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR' ||
+      error.code === 'PROTOCOL_ENQUEUE_AFTER_QUIT') {
+    console.log('Attempting to reconnect to database...');
+    pool = createPool();
+  }
+};
+
+// Initialize pool
+pool = createPool();
+pool.on('error', handlePoolError);
 
 // Call testConnection when the module is loaded
 testConnection();
