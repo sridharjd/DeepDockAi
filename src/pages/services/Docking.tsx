@@ -242,83 +242,114 @@ const Docking = () => {
                       No docking results yet. Run your first docking job to see results here.
                     </div>
                   ) : (
-                    dockingResults.map((result) => (
-                      <div key={result.id} className="border rounded-lg p-4 space-y-3">
+                    dockingResults.map((job) => (
+                      <div key={job.id} className="border rounded-lg p-4 space-y-3">
                         <div className="flex items-center justify-between">
                           <div>
                             <h3 className="font-semibold">
-                              {result.protein_name} vs {result.ligand_name}
+                              {job.name}
                             </h3>
                             <p className="text-sm text-gray-500">
-                              Started {formatDistanceToNow(new Date(result.created_at), { addSuffix: true })}
+                              Started {formatDistanceToNow(new Date(job.created_at), { addSuffix: true })}
                             </p>
                           </div>
                           <div className="flex items-center space-x-2">
-                            <Badge className={getStatusColor(result.status)}>
-                              {getStatusIcon(result.status)}
-                              <span className="ml-1">{result.status.toUpperCase()}</span>
+                            <Badge className={getStatusColor(job.status)}>
+                              {getStatusIcon(job.status)}
+                              <span className="ml-1">{job.status.toUpperCase()}</span>
                             </Badge>
                           </div>
                         </div>
-                        
-                        {result.status === 'running' && (
+
+                        {job.status === 'running' && (
                           <div className="space-y-2">
                             <div className="flex justify-between text-sm">
-                              <span>Progress</span>
-                              <span>{result.progress}%</span>
+                              <span>Overall Progress</span>
+                              <span>{job.progress}%</span>
                             </div>
-                            <Progress value={result.progress} className="w-full" />
-                            {result.current_step && (
-                              <div className="text-sm">
-                                <span className={`font-medium ${getStepColor(result.current_step)}`}>
-                                  {result.current_step.replace('_', ' ').toUpperCase()}
-                                </span>
-                                {result.step_message && (
-                                  <span className="text-gray-500 ml-2">
-                                    - {result.step_message}
-                                  </span>
-                                )}
-                              </div>
-                            )}
+                            <Progress value={job.progress} className="w-full" />
+                            <p className="text-sm text-gray-500">
+                              ({job.completed_combinations || 0} / {job.total_combinations || 0} combinations completed)
+                            </p>
                             <Button
                               variant="destructive"
                               size="sm"
-                              onClick={() => cancelDockingMutation.mutate(result.id)}
+                              onClick={() => cancelDockingMutation.mutate(job.id)}
                               className="w-full"
                             >
                               <StopCircle className="h-4 w-4 mr-2" />
-                              Cancel Docking
+                              Cancel Docking Job
                             </Button>
                           </div>
                         )}
-                        
-                        {result.status === 'completed' && result.binding_affinity && (
+
+                        {job.status === 'completed' && (
                           <div className="bg-green-50 border border-green-200 rounded p-3">
                             <div className="flex items-center justify-between">
-                              <span className="text-sm font-medium">Best Binding Affinity:</span>
+                              <span className="text-sm font-medium">Job Completed:</span>
                               <span className="text-lg font-bold text-green-700">
-                                {result.binding_affinity} kcal/mol
+                                All {job.total_combinations} combinations processed.
                               </span>
                             </div>
                           </div>
                         )}
-                        
-                        {result.status === 'failed' && result.error_message && (
+
+                        {job.status === 'failed' && job.error_message && (
                           <div className="bg-red-50 border border-red-200 rounded p-3">
-                            <p className="text-sm text-red-700">{result.error_message}</p>
+                            <p className="text-sm text-red-700">Job Failed: {job.error_message}</p>
                           </div>
                         )}
-                        
-                        {result.status === 'completed' && (
-                          <div className="flex gap-2">
-                            <Button variant="outline" size="sm">
-                              <Eye className="h-4 w-4 mr-2" />
-                              View 3D Structure
-                            </Button>
-                            <Button variant="outline" size="sm">
-                              <Download className="h-4 w-4 mr-2" />
-                              Download PDBQT
-                            </Button>
+
+                        {job.combinations && job.combinations.length > 0 && (
+                          <div className="space-y-2 mt-4">
+                            <h4 className="font-semibold text-md">Combinations:</h4>
+                            {job.combinations.map((combination) => (
+                              <div key={combination.id} className="border rounded-lg p-3 bg-gray-50">
+                                <div className="flex items-center justify-between mb-2">
+                                  <h5 className="font-medium">
+                                    {combination.protein_name} vs {combination.ligand_name}
+                                  </h5>
+                                  <Badge className={getStatusColor(combination.status)}>
+                                    {getStatusIcon(combination.status)}
+                                    <span className="ml-1">{combination.status.toUpperCase()}</span>
+                                  </Badge>
+                                </div>
+                                
+                                {combination.status === 'running' && (
+                                  <Progress value={combination.progress} className="w-full" />
+                                )}
+
+                                {combination.status === 'completed' && (
+                                  <div className="flex items-center justify-between mt-2">
+                                    <span className="text-sm font-medium">Best Binding Affinity:</span>
+                                    <span className="text-base font-bold text-green-700">
+                                      {Number.isFinite(Number(combination.binding_affinity)) ? 
+                                        `${Number(combination.binding_affinity).toFixed(2)} kcal/mol` : 
+                                        'N/A'}
+                                    </span>
+                                  </div>
+                                )}
+
+                                {combination.status === 'failed' && combination.error_message && (
+                                  <div className="text-sm text-red-700 mt-2">
+                                    Error: {combination.error_message}
+                                  </div>
+                                )}
+
+                                {combination.status === 'completed' && combination.poses && combination.poses.length > 0 && (
+                                  <div className="flex gap-2 mt-2">
+                                    <Button variant="outline" size="sm">
+                                      <Eye className="h-4 w-4 mr-2" />
+                                      View 3D Structure
+                                    </Button>
+                                    <Button variant="outline" size="sm">
+                                      <Download className="h-4 w-4 mr-2" />
+                                      Download PDBQT
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
                           </div>
                         )}
                       </div>

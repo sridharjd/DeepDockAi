@@ -26,18 +26,25 @@ io.on('connection', (socket) => {
   });
 });
 
-// Routes
+// Routes - Register specific routes first
 app.use('/api/auth', require('./routes/auth'));
-app.use('/api/proteins', require('./routes/proteins')(io));
 app.use('/api/proteins-fasta', require('./routes/proteins-fasta'));
 app.use('/api/protein-processing', require('./routes/proteins-process'));
+
+// Routes with Socket.IO - Register after specific routes
+app.use('/api/proteins', require('./routes/proteins')(io));
 app.use('/api/ligands', require('./routes/ligands')(io));
 app.use('/api/docking', require('./routes/docking')(io));
 
 // Error handling middleware
 app.use((err, req, res, next) => {
   console.error(err.stack);
-  res.status(500).send('Something broke!');
+  res.status(500).json({ error: 'Something broke!' });
+});
+
+// 404 handler - Add this after all routes
+app.use((req, res) => {
+  res.status(404).json({ error: 'Route not found' });
 });
 
 // Start server

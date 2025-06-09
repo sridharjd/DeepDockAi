@@ -43,184 +43,290 @@ module.exports = (io) => {
         return res.status(404).json({ error: 'No prepared ligands found' });
       }
 
-      const results = [];
-      const errors = [];
+      // Create a single job for all combinations
+      const jobId = uuidv4();
+      const jobName = `Docking ${proteins.length} proteins vs ${ligands.length} ligands`;
+      const jobDescription = `Docking job for ${proteins.length} proteins and ${ligands.length} ligands`;
 
-      // Create docking jobs for each protein-ligand combination
+      // Create the main job record
+      await pool.execute(
+        `INSERT INTO jobs (
+          id, name, description, job_type, status, progress,
+          docking_settings, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, 'docking', 'running', 0, ?, ?, NOW(), NOW())`,
+        [
+          jobId,
+          jobName,
+          jobDescription,
+          JSON.stringify(docking_settings),
+          req.user.id
+        ]
+      );
+
+      // Create job combinations
+      const combinationsData = [];
       for (const protein of proteins) {
         for (const ligand of ligands) {
-          try {
-            console.log(`Running docking: ${protein.name} vs ${ligand.name}`);
-            
-            // Create job record
-            const jobId = uuidv4();
-            await pool.execute(
-              `INSERT INTO jobs (
-                id, name, description, job_type, status, progress,
-                protein_id, ligand_id, docking_settings, created_by, created_at, updated_at
-              ) VALUES (?, ?, ?, 'docking', 'running', 0, ?, ?, ?, ?, NOW(), NOW())`,
-              [
-                jobId,
-                `Docking ${protein.name} vs ${ligand.name}`,
-                `Docking job for protein ${protein.name} and ligand ${ligand.name}`,
-                protein.id,
-                ligand.id,
-                JSON.stringify(docking_settings),
-                req.user.id
-              ]
-            );
+          const [result] = await pool.execute(
+            `INSERT INTO job_combinations (
+              job_id, protein_id, ligand_id, status, progress
+            ) VALUES (?, ?, ?, 'pending', 0)`,
+            [jobId, protein.id, ligand.id]
+          );
+          
+          const [insertedCombination] = await pool.execute(
+            `SELECT id FROM job_combinations WHERE job_id = ? AND protein_id = ? AND ligand_id = ?`,
+            [jobId, protein.id, ligand.id]
+          );
 
-            // Emit job start event
-            io.emit('docking_started', { 
-              jobId, 
-              proteinName: protein.name, 
-              ligandName: ligand.name 
-            });
-
-            // Create worker to run docking
-            const workerResult = await new Promise((resolve, reject) => {
-              const worker = new Worker(path.join(__dirname, '../workers/dockingWorker.js'), {
-                workerData: {
-                  jobId,
-                  protein: {
-                    id: protein.id,
-                    name: protein.name,
-                    prepared_pdbqt: protein.prepared_pdbqt,
-                    grid_settings: protein.grid_settings
-                  },
-                  ligand: {
-                    id: ligand.id,
-                    name: ligand.name,
-                    prepared_smiles: ligand.prepared_smiles,
-                    pdbqt_content: ligand.pdbqt
-                  },
-                  docking_settings: docking_settings || {}
-                }
-              });
-
-              worker.on('message', async (message) => {
-                console.log(`Worker message for job ${jobId}:`, message);
-                
-                if (message.type === 'progress') {
-                  try {
-                    // Update progress in database
-                    await pool.execute(
-                      `UPDATE jobs 
-                       SET progress = ?,
-                           status = 'running',
-                           updated_at = NOW()
-                       WHERE id = ?`,
-                      [message.progress || 0, jobId]
-                    );
-
-                    // Emit progress event
-                    io.emit('docking_progress', {
-                      jobId,
-                      progress: message.progress || 0,
-                      step: message.step || 'unknown',
-                      message: message.message || 'Processing...'
-                    });
-                  } catch (error) {
-                    console.error(`Failed to update progress for job ${jobId}:`, error);
-                  }
-                } else if (message.status === 'success') {
-                  try {
-                    // Update job status
-                    await pool.execute(
-                      `UPDATE jobs 
-                       SET status = 'completed',
-                           progress = 100,
-                           binding_affinity = ?,
-                           result_file_path = ?,
-                           completed_at = NOW(),
-                           updated_at = NOW()
-                       WHERE id = ?`,
-                      [
-                        message.binding_affinity || null,
-                        message.result_file_path || null,
-                        jobId
-                      ]
-                    );
-
-                    // Insert job results
-                    if (message.poses && message.poses.length > 0) {
-                      for (const pose of message.poses) {
-                        await pool.execute(
-                          `INSERT INTO job_results (
-                            job_id, pose_rank, binding_affinity, rmsd,
-                            ligand_efficiency, interaction_data, pose_file_path
-                          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                          [
-                            jobId,
-                            pose.rank || 0,
-                            pose.binding_affinity || null,
-                            pose.rmsd || null,
-                            pose.ligand_efficiency || null,
-                            pose.interactions ? JSON.stringify(pose.interactions) : null,
-                            pose.pose_file_path || null
-                          ]
-                        );
-                      }
-                    }
-
-                    resolve(message);
-                  } catch (error) {
-                    console.error(`Database update failed for job ${jobId}:`, error);
-                    reject(error);
-                  }
-                } else {
-                  // Update job status to failed
-                  await pool.execute(
-                    `UPDATE jobs 
-                     SET status = 'failed',
-                         error_message = ?,
-                         completed_at = NOW(),
-                         updated_at = NOW()
-                     WHERE id = ?`,
-                    [message.error || 'Unknown error', jobId]
-                  );
-                  reject(new Error(message.error || 'Unknown error'));
-                }
-              });
-
-              worker.on('error', async (error) => {
-                console.error(`Worker error for job ${jobId}:`, error);
-                // Update job status to failed
-                await pool.execute(
-                  `UPDATE jobs 
-                   SET status = 'failed',
-                       error_message = ?,
-                       completed_at = NOW(),
-                       updated_at = NOW()
-                   WHERE id = ?`,
-                  [error.message || 'Unknown error', jobId]
-                );
-                reject(error);
-              });
-            });
-
-            results.push({
-              jobId,
-              protein: protein.name,
-              ligand: ligand.name,
-              status: 'success'
-            });
-
-          } catch (error) {
-            console.error(`Error running docking for ${protein.name} vs ${ligand.name}:`, error);
-            errors.push({
-              protein: protein.name,
-              ligand: ligand.name,
-              error: error.message
+          if (insertedCombination.length > 0) {
+            combinationsData.push({
+              id: insertedCombination[0].id,
+              protein: {
+                id: protein.id,
+                name: protein.name,
+                prepared_pdbqt: protein.prepared_pdbqt,
+                grid_settings: protein.grid_settings
+              },
+              ligands: [{
+                id: ligand.id,
+                name: ligand.name,
+                prepared_smiles: ligand.prepared_smiles,
+                pdbqt_content: ligand.pdbqt
+              }]
             });
           }
         }
       }
 
+      // Emit job start event
+      io.emit('docking_started', { 
+        jobId,
+        jobName,
+        totalCombinations: combinationsData.length
+      });
+
+      // Create worker to run docking
+      const worker = new Worker(path.join(__dirname, '../workers/dockingWorker.js'), {
+        workerData: {
+          jobId,
+          combinations: combinationsData,
+          docking_settings: docking_settings || {}
+        }
+      });
+
+      worker.on('message', async (message) => {
+        console.log(`Worker message for job ${jobId}:`, message);
+        
+        if (message.type === 'progress') {
+          try {
+            // Update combination progress
+            if (message.combinationId) {
+              const newStatus = (message.step === 'completed' && message.progress === 100) ? 'completed' : 'running';
+              console.log(`[Docking Route] Updating combination ${message.combinationId} progress: ${message.progress || 0}, status: ${newStatus}`);
+              await pool.execute(
+                `UPDATE job_combinations 
+                 SET progress = ?,
+                     status = ?,
+                     updated_at = NOW()
+                 WHERE id = ?`,
+                [message.progress || 0, newStatus, message.combinationId]
+              );
+            }
+
+            // Calculate overall job progress
+            const [combinations] = await pool.execute(
+              `SELECT AVG(progress) as avg_progress 
+               FROM job_combinations 
+               WHERE job_id = ?`,
+              [jobId]
+            );
+
+            const overallProgress = Math.round(combinations[0].avg_progress || 0);
+
+            // Update main job progress
+            await pool.execute(
+              `UPDATE jobs 
+               SET progress = ?,
+                   status = 'running',
+                   updated_at = NOW()
+               WHERE id = ?`,
+              [overallProgress, jobId]
+            );
+
+            // Emit progress event
+            io.emit('docking_progress', {
+              jobId,
+              progress: overallProgress,
+              step: message.step || 'unknown',
+              message: message.message || 'Processing...',
+              combinationId: message.combinationId,
+              combinationProgress: message.progress
+            });
+          } catch (error) {
+            console.error(`Failed to update progress for job ${jobId}:`, error);
+          }
+        } else if (message.status === 'success') {
+          try {
+            // Update combination status
+            if (message.combinationId) {
+              await pool.execute(
+                `UPDATE job_combinations 
+                 SET status = 'completed',
+                     progress = 100,
+                     binding_affinity = ?,
+                     updated_at = NOW()
+                 WHERE id = ?`,
+                [message.binding_affinity || null, message.combinationId]
+              );
+
+              // Insert combination results
+              if (message.poses && message.poses.length > 0) {
+                for (const pose of message.poses) {
+                  await pool.execute(
+                    `INSERT INTO job_results (
+                      job_id, protein_id, ligand_id, pose_rank, binding_affinity, rmsd,
+                      ligand_efficiency, interaction_data, pose_file_path
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                      jobId,
+                      pose.protein_id || null,
+                      pose.ligand_id || null,
+                      pose.rank || 0,
+                      pose.binding_affinity || null,
+                      pose.rmsd || null,
+                      pose.ligand_efficiency || null,
+                      pose.interactions ? JSON.stringify(pose.interactions) : null,
+                      pose.pose_file_path || null
+                    ]
+                  );
+                }
+              }
+            }
+
+            // Check if all combinations are completed
+            const [combinations] = await pool.execute(
+              `SELECT COUNT(*) as total,
+                      SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed
+               FROM job_combinations 
+               WHERE job_id = ?`,
+              [jobId]
+            );
+            const totalCombinations = Number(combinations[0].total);
+            const completedCombinations = Number(combinations[0].completed);
+
+            console.log(`[Docking Route] Job ${jobId}: Total combinations: ${totalCombinations}, Completed combinations: ${completedCombinations}`);
+
+            if (totalCombinations === completedCombinations) {
+              console.log(`[Docking Route] All combinations completed for job ${jobId}. Setting main job status to 'completed'.`);
+              try {
+                // Update main job status
+                await pool.execute(
+                  `UPDATE jobs 
+                   SET status = 'completed',
+                       progress = 100,
+                       completed_at = NOW(),
+                       updated_at = NOW()
+                   WHERE id = ?`,
+                  [jobId]
+                );
+                const [updatedJob] = await pool.execute(
+                  `SELECT status FROM jobs WHERE id = ?`,
+                  [jobId]
+                );
+                console.log(`[Docking Route] Job ${jobId} status after update:`, updatedJob[0]?.status);
+
+                // Emit completion event
+                io.emit('docking_completed', { jobId });
+              } catch (updateError) {
+                console.error(`[Docking Route] Failed to update main job status for ${jobId}:`, updateError);
+              }
+            }
+          } catch (error) {
+            console.error(`Database update failed for job ${jobId}:`, error);
+          }
+        } else if (message.status === 'error') {
+          try {
+            // Update combination status
+            if (message.combinationId) {
+              await pool.execute(
+                `UPDATE job_combinations 
+                 SET status = 'failed',
+                     error_message = ?,
+                     updated_at = NOW()
+                 WHERE id = ?`,
+                [message.error || 'Unknown error', message.combinationId]
+              );
+            }
+
+            // Check if all combinations are failed
+            const [combinations] = await pool.execute(
+              `SELECT COUNT(*) as total,
+                      SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) as failed
+               FROM job_combinations 
+               WHERE job_id = ?`,
+              [jobId]
+            );
+
+            if (combinations[0].total === combinations[0].failed) {
+              // Update main job status
+              await pool.execute(
+                `UPDATE jobs 
+                 SET status = 'failed',
+                     error_message = 'All docking combinations failed',
+                     completed_at = NOW(),
+                     updated_at = NOW()
+                 WHERE id = ?`,
+                [jobId]
+              );
+
+              // Emit failure event
+              io.emit('docking_failed', { 
+                jobId,
+                error: 'All docking combinations failed'
+              });
+            }
+          } catch (error) {
+            console.error(`Failed to update error status for job ${jobId}:`, error);
+          }
+        }
+      });
+
+      worker.on('error', async (error) => {
+        console.error(`Worker error for job ${jobId}:`, error);
+        
+        // Update all pending combinations to failed
+        await pool.execute(
+          `UPDATE job_combinations 
+           SET status = 'failed',
+               error_message = ?,
+               updated_at = NOW()
+           WHERE job_id = ? AND status = 'pending'`,
+          [error.message || 'Unknown error', jobId]
+        );
+
+        // Update main job status
+        await pool.execute(
+          `UPDATE jobs 
+           SET status = 'failed',
+               error_message = ?,
+               completed_at = NOW(),
+               updated_at = NOW()
+           WHERE id = ?`,
+          [error.message || 'Unknown error', jobId]
+        );
+
+        // Emit failure event
+        io.emit('docking_failed', { 
+          jobId,
+          error: error.message || 'Unknown error'
+        });
+      });
+
       res.json({ 
-        status: 'success', 
-        results,
-        errors: errors.length > 0 ? errors : undefined
+        status: 'success',
+        jobId,
+        message: 'Docking job started successfully'
       });
 
     } catch (error) {
@@ -232,37 +338,12 @@ module.exports = (io) => {
   // Get docking results
   router.get('/results', authenticateToken, async (req, res) => {
     try {
-      // First check if the jobs table exists and has the required columns
-      const [tables] = await pool.execute(
-        `SELECT TABLE_NAME, COLUMN_NAME 
-         FROM INFORMATION_SCHEMA.COLUMNS 
-         WHERE TABLE_SCHEMA = 'moldock_pro' 
-         AND TABLE_NAME = 'jobs'`
-      );
-
-      if (tables.length === 0) {
-        return res.status(500).json({ 
-          error: 'Database schema error: jobs table not found. Please run database migrations.' 
-        });
-      }
-
-      const requiredColumns = ['protein_id', 'ligand_id', 'job_type', 'created_by'];
-      const missingColumns = requiredColumns.filter(col => 
-        !tables.some(t => t.COLUMN_NAME === col)
-      );
-
-      if (missingColumns.length > 0) {
-        return res.status(500).json({ 
-          error: `Database schema error: Missing columns in jobs table: ${missingColumns.join(', ')}` 
-        });
-      }
-
       const [results] = await pool.execute(
-        `SELECT j.*, p.name as protein_name, l.name as ligand_name,
-                (SELECT COUNT(*) FROM job_results WHERE job_id = j.id) as pose_count
+        `SELECT j.*, 
+                (SELECT COUNT(*) FROM job_combinations WHERE job_id = j.id) as total_combinations,
+                (SELECT COUNT(*) FROM job_combinations WHERE job_id = j.id AND status = 'completed') as completed_combinations,
+                (SELECT COUNT(*) FROM job_combinations WHERE job_id = j.id AND status = 'failed') as failed_combinations
          FROM jobs j
-         LEFT JOIN proteins p ON j.protein_id = p.id
-         LEFT JOIN ligands l ON j.ligand_id = l.id
          WHERE j.created_by = ? AND j.job_type = 'docking'
          ORDER BY j.created_at DESC`,
         [req.user.id]
@@ -270,24 +351,22 @@ module.exports = (io) => {
       res.json(results);
     } catch (error) {
       console.error('Get docking results error:', error);
-      res.status(500).json({ 
-        error: error.message,
-        details: error.sqlMessage || 'Database error occurred'
-      });
+      res.status(500).json({ error: error.message });
     }
   });
 
-  // Get specific docking result with poses
+  // Get specific docking result with combinations
   router.get('/results/:id', authenticateToken, async (req, res) => {
     try {
       const { id } = req.params;
 
       // Get the job
       const [jobs] = await pool.execute(
-        `SELECT j.*, p.name as protein_name, l.name as ligand_name
+        `SELECT j.*, 
+                (SELECT COUNT(*) FROM job_combinations WHERE job_id = j.id) as total_combinations,
+                (SELECT COUNT(*) FROM job_combinations WHERE job_id = j.id AND status = 'completed') as completed_combinations,
+                (SELECT COUNT(*) FROM job_combinations WHERE job_id = j.id AND status = 'failed') as failed_combinations
          FROM jobs j
-         LEFT JOIN proteins p ON j.protein_id = p.id
-         LEFT JOIN ligands l ON j.ligand_id = l.id
          WHERE j.id = ? AND j.created_by = ? AND j.job_type = 'docking'`,
         [id, req.user.id]
       );
@@ -298,30 +377,44 @@ module.exports = (io) => {
 
       const job = jobs[0];
 
-      // Get the poses
-      const [poses] = await pool.execute(
-        `SELECT * FROM job_results 
-         WHERE job_id = ? 
-         ORDER BY pose_rank ASC`,
+      // Get the combinations
+      const [combinations] = await pool.execute(
+        `SELECT jc.*, p.name as protein_name, l.name as ligand_name
+         FROM job_combinations jc
+         JOIN proteins p ON jc.protein_id = p.id
+         JOIN ligands l ON jc.ligand_id = l.id
+         WHERE jc.job_id = ?
+         ORDER BY jc.created_at ASC`,
         [id]
       );
 
+      // Get the poses for each combination
+      const combinationsWithPoses = await Promise.all(combinations.map(async (combination) => {
+        const [poses] = await pool.execute(
+          `SELECT * FROM job_results 
+           WHERE job_id = ? AND protein_id = ? AND ligand_id = ?
+           ORDER BY pose_rank ASC`,
+          [id, combination.protein_id, combination.ligand_id]
+        );
+        return {
+          ...combination,
+          poses
+        };
+      }));
+
       res.json({
         ...job,
-        poses
+        combinations: combinationsWithPoses
       });
 
     } catch (error) {
       console.error('Get docking result error:', error);
-      res.status(500).json({ 
-        error: error.message,
-        details: error.sqlMessage || 'Database error occurred'
-      });
+      res.status(500).json({ error: error.message });
     }
   });
 
   // Cancel docking job
-  router.post('/cancel/:id', authenticateToken, async (req, res) => {
+  router.post('/:id/cancel', authenticateToken, async (req, res) => {
     try {
       const { id } = req.params;
 
@@ -348,6 +441,16 @@ module.exports = (io) => {
          SET status = 'cancelled',
              updated_at = NOW()
          WHERE id = ?`,
+        [id]
+      );
+
+      // Update all running combinations to failed
+      await pool.execute(
+        `UPDATE job_combinations 
+         SET status = 'failed',
+             error_message = 'Job cancelled by user',
+             updated_at = NOW()
+         WHERE job_id = ? AND status IN ('pending', 'running')`,
         [id]
       );
 

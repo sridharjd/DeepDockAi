@@ -163,6 +163,10 @@ class ApiClient {
     return this.request<any[]>('/docking/results');
   }
 
+  async getDockingResult(id: string) {
+    return this.request<any>(`/docking/results/${id}`);
+  }
+
   // File download
   async downloadFile(filename: string) {
     return this.request<Blob>(`/ligands/files/${filename}`, {

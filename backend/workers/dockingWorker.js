@@ -1,8 +1,11 @@
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 const { spawn } = require('child_process');
-const fs = require('fs');
+const fs = require('fs').promises;
 const path = require('path');
 const os = require('os');
+const { exec } = require('child_process');
+const util = require('util');
+const execPromise = util.promisify(exec);
 
 if (isMainThread) {
   throw new Error('This file should only be run as a Worker thread');
@@ -60,185 +63,155 @@ async function runCommand(command, args, input = null) {
   });
 }
 
-async function runDocking() {
-  const { jobId, protein, ligand, docking_settings } = workerData;
-  
+async function runDocking(jobId, combinations, docking_settings) {
   try {
-    logProgress('initialization', 0, 'Starting docking process...');
-    console.log('Job data:', { jobId, protein: protein.name, ligand: ligand.name });
-    
-    // Create temporary directory for docking files
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'docking-'));
-    logProgress('setup', 10, `Created temporary directory: ${tempDir}`);
-    console.log('Temporary directory created:', tempDir);
-    
-    // Write protein PDBQT file
-    const proteinFile = path.join(tempDir, 'protein.pdbqt');
-    console.log('Writing protein file:', proteinFile);
-    if (!protein.prepared_pdbqt) {
-      throw new Error('No prepared PDBQT content available for protein');
-    }
-    console.log('Protein PDBQT content length:', protein.prepared_pdbqt.length);
-    fs.writeFileSync(proteinFile, protein.prepared_pdbqt);
-    logProgress('setup', 20, 'Protein PDBQT file created');
-    
-    // Prepare ligand PDBQT file
-    const ligandPDBQT = path.join(tempDir, 'ligand.pdbqt');
+    // Create temp directory for this job
+    const tempDir = path.join(process.cwd(), 'temp', jobId);
+    await fs.mkdir(tempDir, { recursive: true });
 
-    if (ligand.pdbqt_content) {
-      logProgress('ligand_preparation', 30, 'Using pre-generated ligand PDBQT content...');
-      fs.writeFileSync(ligandPDBQT, ligand.pdbqt_content);
-      logProgress('ligand_preparation', 60, 'Ligand PDBQT file created from content');
-    } else if (ligand.prepared_smiles) {
-      // Fallback to converting SMILES to PDBQT using OpenBabel if no pdbqt_content
-      const ligandSDF = path.join(tempDir, 'ligand.sdf');
-      
-      logProgress('ligand_preparation', 30, 'Converting ligand SMILES to 3D SDF...');
-      console.log('Converting SMILES:', ligand.prepared_smiles);
-      // First convert SMILES to SDF with 3D coordinates
+    // Process each combination
+    for (const combination of combinations) {
+      const { protein, ligands } = combination;
+      const combinationId = combination.id; // Use the actual combination ID from the database
+
       try {
-        await runCommand('obabel', [
-          '-ismi', 
-          '--gen3d',
-          '-osdf',
-          '-O', ligandSDF
-        ], ligand.prepared_smiles);
-        logProgress('ligand_preparation', 40, 'SMILES to SDF conversion completed');
+        // Create combination directory
+        const combinationDir = path.join(tempDir, combinationId);
+        await fs.mkdir(combinationDir, { recursive: true });
+
+        // Write protein file
+        const proteinFile = path.join(combinationDir, 'protein.pdbqt');
+        await fs.writeFile(proteinFile, protein.prepared_pdbqt);
+        console.log(`Wrote protein file: ${proteinFile}`);
+
+        // Process each ligand
+        for (const ligand of ligands) {
+          // Write ligand file
+          const ligandFile = path.join(combinationDir, `${ligand.id}.pdbqt`);
+          await fs.writeFile(ligandFile, ligand.pdbqt_content);
+          console.log(`Wrote ligand file: ${ligandFile}`);
+
+          // Prepare Vina configuration
+          const configFile = path.join(combinationDir, 'config.txt');
+          const outputFile = path.join(combinationDir, `${ligand.id}_out.pdbqt`);
+          const config = {
+            receptor: proteinFile,
+            ligand: ligandFile,
+            out: outputFile,
+            center_x: protein.grid_settings?.center_x || 0,
+            center_y: protein.grid_settings?.center_y || 0,
+            center_z: protein.grid_settings?.center_z || 0,
+            size_x: protein.grid_settings?.size_x || 20,
+            size_y: protein.grid_settings?.size_y || 20,
+            size_z: protein.grid_settings?.size_z || 20,
+            exhaustiveness: docking_settings?.exhaustiveness || 8,
+            num_modes: docking_settings?.num_modes || 9,
+            energy_range: docking_settings?.energy_range || 3
+          };
+
+          await fs.writeFile(configFile, Object.entries(config)
+            .map(([key, value]) => `${key} = ${value}`)
+            .join('\n'));
+
+          // Run Vina
+          parentPort.postMessage({
+            type: 'progress',
+            combinationId,
+            progress: 0,
+            step: 'docking',
+            message: `Starting docking for ${protein.name} vs ${ligand.name}`
+          });
+
+          const { stdout, stderr } = await execPromise(
+            `vina --config ${configFile}`,
+            { maxBuffer: 1024 * 1024 * 10 }
+          );
+
+          // Read the output file
+          const outputContent = await fs.readFile(outputFile, 'utf8');
+          const poses = [];
+          const models = outputContent.split('MODEL');
+          
+          for (let i = 1; i < models.length; i++) {
+            const model = models[i];
+            const lines = model.split('\n');
+            
+            // Extract REMARK line with binding affinity
+            const remarkLine = lines.find(line => line.startsWith('REMARK VINA RESULT:'));
+            if (remarkLine) {
+              const parts = remarkLine.trim().split(/\s+/);
+              if (parts.length >= 4) {
+                // Parse binding affinity and normalize if needed
+                let bindingAffinity = parseFloat(parts[3]);
+                
+                // Check if the value is unusually high (indicating a different scale)
+                if (bindingAffinity > 10) {
+                  // Convert from kcal/mol to pKi (typical range -10 to 10)
+                  bindingAffinity = -Math.log10(Math.exp(bindingAffinity / (1.987204258e-3 * 298.15)));
+                }
+
+                const pose = {
+                  rank: i,
+                  binding_affinity: bindingAffinity,
+                  rmsd_lower: parts[4] ? parseFloat(parts[4]) : null,
+                  rmsd_upper: parts[5] ? parseFloat(parts[5]) : null,
+                  interactions: [],
+                  pose_file_path: path.join(combinationDir, `${ligand.id}_pose_${i}.pdbqt`),
+                  protein_id: protein.id,
+                  ligand_id: ligand.id
+                };
+
+                // Extract interactions
+                const interactionLines = lines.filter(line => line.startsWith('REMARK INTERACTION:'));
+                pose.interactions = interactionLines.map(line => line.split(':')[1].trim());
+
+                // Save pose file
+                await fs.writeFile(pose.pose_file_path, model);
+                poses.push(pose);
+              }
+            }
+          }
+
+          // Sort poses by binding affinity (lower is better)
+          poses.sort((a, b) => a.binding_affinity - b.binding_affinity);
+
+          // Report success
+          parentPort.postMessage({
+            type: 'progress',
+            combinationId,
+            progress: 100,
+            step: 'completed',
+            message: `Completed docking for ${protein.name} vs ${ligand.name}`
+          });
+
+          parentPort.postMessage({
+            status: 'success',
+            combinationId,
+            binding_affinity: poses[0]?.binding_affinity,
+            poses
+          });
+        }
       } catch (error) {
-        console.error('SMILES to SDF conversion failed:', error);
-        throw new Error(`SMILES to SDF conversion failed: ${error.message}`);
+        console.error(`Error processing combination ${combinationId}:`, error);
+        parentPort.postMessage({
+          status: 'error',
+          combinationId,
+          error: error.message
+        });
       }
-      
-      logProgress('ligand_preparation', 50, 'Converting SDF to PDBQT...');
-      try {
-        await runCommand('obabel', [
-          ligandSDF,
-          '-opdbqt',
-          '-O', ligandPDBQT
-        ]);
-        logProgress('ligand_preparation', 60, 'SDF to PDBQT conversion completed');
-      } catch (error) {
-        console.error('SDF to PDBQT conversion failed:', error);
-        throw new Error(`SDF to PDBQT conversion failed: ${error.message}`);
-      }
-    } else {
-      throw new Error('No PDBQT content or SMILES string available for ligand');
     }
-    
-    // Prepare vina configuration
-    const configFile = path.join(tempDir, 'config.txt');
-    const outputFile = path.join(tempDir, 'output.pdbqt');
-    const logFile = path.join(tempDir, 'log.txt');
-    
-    // Parse grid settings from protein
-    const gridSettings = protein.grid_settings ? JSON.parse(protein.grid_settings) : {};
-    const center_x = gridSettings.center_x || 0;
-    const center_y = gridSettings.center_y || 0;
-    const center_z = gridSettings.center_z || 0;
-    const size_x = gridSettings.size_x || 20;
-    const size_y = gridSettings.size_y || 20;
-    const size_z = gridSettings.size_z || 20;
-    
-    logProgress('configuration', 70, 'Creating Vina configuration...');
-    // Create vina config file
-    const vinaConfig = `receptor = ${proteinFile}
-ligand = ${ligandPDBQT}
-out = ${outputFile}
-log = ${logFile}
 
-center_x = ${center_x}
-center_y = ${center_y}
-center_z = ${center_z}
+    // Clean up temp directory
+    await fs.rm(tempDir, { recursive: true, force: true });
 
-size_x = ${size_x}
-size_y = ${size_y}
-size_z = ${size_z}
-
-exhaustiveness = ${docking_settings.exhaustiveness || 8}
-num_modes = ${docking_settings.num_modes || 9}
-`;
-    
-    console.log('Writing Vina config:', configFile);
-    fs.writeFileSync(configFile, vinaConfig);
-    logProgress('configuration', 80, 'Vina configuration created');
-    
-    // Run vina
-    logProgress('docking', 85, 'Starting Vina docking...');
-    const vinaPath = process.env.VINA_PATH || 'vina';
-    console.log('Using Vina path:', vinaPath);
-    try {
-      await runCommand(vinaPath, ['--config', configFile]);
-      logProgress('docking', 95, 'Vina docking completed');
-    } catch (error) {
-      console.error('Vina docking failed:', error);
-      throw new Error(`Vina docking failed: ${error.message}`);
-    }
-    
-    // Read results
-    logProgress('results', 97, 'Reading docking results...');
-    console.log('Reading output files...');
-    const outputPDBQT = fs.readFileSync(outputFile, 'utf8');
-    const logContent = fs.readFileSync(logFile, 'utf8');
-    console.log('Output files read successfully');
-    
-    // Parse binding affinity from log
-    const bindingAffinityMatch = logContent.match(/^\s*1\s+(-?\d+\.?\d*)/m);
-    const bindingAffinity = bindingAffinityMatch ? parseFloat(bindingAffinityMatch[1]) : null;
-    console.log('Binding affinity:', bindingAffinity);
-    
-    // Parse poses from output PDBQT
-    const poses = parseVinaOutput(outputPDBQT);
-    console.log('Number of poses:', poses.length);
-    
-    logProgress('cleanup', 99, 'Cleaning up temporary files...');
-    // Clean up temporary files
-    fs.rmSync(tempDir, { recursive: true, force: true });
-    console.log('Temporary files cleaned up');
-    
-    logProgress('completed', 100, 'Docking process completed successfully');
-    parentPort.postMessage({
-      type: 'result',
-      status: 'success',
-      binding_affinity: bindingAffinity,
-      output_pdbqt: outputPDBQT,
-      poses: poses,
-      log: logContent
-    });
-    
   } catch (error) {
     console.error('Docking worker error:', error);
     parentPort.postMessage({
-      type: 'error',
+      status: 'error',
       error: error.message
     });
   }
 }
 
-function parseVinaOutput(pdbqtContent) {
-  const poses = [];
-  const models = pdbqtContent.split('MODEL');
-  
-  for (let i = 1; i < models.length; i++) {
-    const model = models[i];
-    const lines = model.split('\n');
-    
-    // Extract REMARK line with binding affinity
-    const remarkLine = lines.find(line => line.startsWith('REMARK VINA RESULT:'));
-    if (remarkLine) {
-      const parts = remarkLine.trim().split(/\s+/);
-      if (parts.length >= 4) {
-        poses.push({
-          mode: i,
-          binding_affinity: parseFloat(parts[3]),
-          rmsd_lower: parts[4] ? parseFloat(parts[4]) : null,
-          rmsd_upper: parts[5] ? parseFloat(parts[5]) : null
-        });
-      }
-    }
-  }
-  
-  return poses;
-}
-
-// Start the docking process
-runDocking();
+// Start docking process
+runDocking(workerData.jobId, workerData.combinations, workerData.docking_settings);
