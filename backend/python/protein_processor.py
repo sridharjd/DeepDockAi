@@ -1,23 +1,18 @@
-#!/usr/bin/env python3
-"""
-Protein processing module using OpenBabel and PyMOL
-Handles PDB processing, structure preparation, and validation
-"""
-
+import os
 import sys
 import json
-import os
-import subprocess
-import tempfile
-import argparse
-import traceback
 import logging
-from Bio import PDB
-from Bio.PDB import PDBIO, Select
 import requests
-from pathlib import Path
 from datetime import datetime
-import shutil
+from pathlib import Path
+from pdbfixer import pdbfixer # Keep this line, but comment out if it's the old import
+from Bio import PDB
+from Bio.PDB import PDBParser, PDBIO
+from Bio.PDB.DSSP import dssp_dict_from_pdb_file
+import openbabel
+from openbabel import openbabel
+# import sqlite3 # Remove this import
+from typing import Dict, Any, Optional, List, Tuple
 
 # Configure logging
 logging.basicConfig(
@@ -27,331 +22,364 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-class ChainSelect(Select):
-    """Select specific chains from PDB structure"""
-    def __init__(self, chain_ids):
-        self.chain_ids = chain_ids if chain_ids else []
-    
-    def accept_chain(self, chain):
-        return not self.chain_ids or chain.get_id() in self.chain_ids
+def verify_pdb_id(pdb_id: str) -> bool:
+    """Verify if PDB ID exists in RCSB PDB."""
+    logger.info(f"Verifying PDB ID: {pdb_id}")
+    try:
+        # First check if it's a valid PDB ID format
+        if not pdb_id or len(pdb_id) != 4:
+            return False
+            
+        # Check if the PDB exists
+        url = f"https://data.rcsb.org/rest/v1/core/entry/{pdb_id}"
+        response = requests.get(url)
+        return response.status_code == 200
+    except Exception as e:
+        logger.error(f"Error verifying PDB ID: {str(e)}")
+        return False
 
-def download_pdb(pdb_id, output_file):
-    """Download PDB file from RCSB."""
+def download_pdb(pdb_id: str, output_dir: str) -> str:
+    """Download PDB file from RCSB PDB."""
     logger.info(f"Downloading PDB file for {pdb_id}")
+    
+    # First verify the PDB ID
+    if not verify_pdb_id(pdb_id):
+        raise ValueError(f"Invalid or non-existent PDB ID: {pdb_id}")
+    
     url = f"https://files.rcsb.org/download/{pdb_id}.pdb"
+    output_path = os.path.join(output_dir, f"{pdb_id}.pdb")
+    
     try:
         response = requests.get(url)
         response.raise_for_status()
-        with open(output_file, 'w') as f:
+        
+        with open(output_path, 'w') as f:
             f.write(response.text)
-        logger.info(f"Successfully downloaded PDB file to {output_file}")
-        return True
+        
+        logger.info(f"Successfully downloaded PDB file: {output_path}")
+        return output_path
+    except requests.exceptions.HTTPError as e:
+        if e.response.status_code == 404:
+            raise ValueError(f"PDB ID {pdb_id} not found in RCSB PDB database")
+        else:
+            raise ValueError(f"Error downloading PDB file: {str(e)}")
     except Exception as e:
-        logger.error(f"Failed to download PDB file: {str(e)}")
+        raise ValueError(f"Error downloading PDB file: {str(e)}")
+
+def preprocess_pdb(input_file: str, output_file: str) -> None:
+    """Preprocess PDB file to handle common issues."""
+    logger.info(f"Preprocessing PDB file: {input_file}")
+    
+    try:
+        # Read the PDB file
+        with open(input_file, 'r') as f:
+            lines = f.readlines()
+        
+        # Process the file
+        seen_atoms = set()  # Track seen atoms to handle duplicates
+        processed_lines = []
+        
+        for line in lines:
+            if line.startswith('ATOM') or line.startswith('HETATM'):
+                # Extract atom identifier (chain + resnum + atom name)
+                atom_id = line[21:26] + line[12:16]  # Chain + resnum + atom name
+                
+                if atom_id in seen_atoms:
+                    logger.warning(f"Skipping duplicate atom: {line.strip()}")
+                    continue
+                    
+                seen_atoms.add(atom_id)
+                processed_lines.append(line)
+            else:
+                processed_lines.append(line)
+        
+        # Write the processed file
+        with open(output_file, 'w') as f:
+            f.writelines(processed_lines)
+            
+        logger.info(f"Successfully preprocessed PDB file: {output_file}")
+    except Exception as e:
+        logger.error(f"Error preprocessing PDB file: {str(e)}")
+        raise
+
+def validate_protein_structure(pdb_file: str) -> Tuple[bool, List[str], List[str]]:
+    """Validate protein structure using BioPython."""
+    logger.info(f"Validating protein structure: {pdb_file}")
+    
+    errors = []
+    warnings = []
+    is_valid = True
+    
+    try:
+        parser = PDBParser(QUIET=True)
+        structure = parser.get_structure('protein', pdb_file)
+        
+        # Check for missing atoms
+        for model in structure:
+            for chain in model:
+                for residue in chain:
+                    if residue.id[0] == ' ':  # Only check standard residues
+                        if not all(atom in residue for atom in ['N', 'CA', 'C', 'O']):
+                            errors.append(f"Missing backbone atoms in residue {residue.id}")
+                            is_valid = False
+        
+        # Check for duplicate atoms
+        seen_atoms = set()
+        for model in structure:
+            for chain in model:
+                for residue in chain:
+                    for atom in residue:
+                        atom_id = f"{chain.id}_{residue.id}_{atom.id}"
+                        if atom_id in seen_atoms:
+                            warnings.append(f"Duplicate atom found: {atom_id}")
+                        seen_atoms.add(atom_id)
+        
+        # Check for gaps in sequence
+        for model in structure:
+            for chain in model:
+                residues = [r for r in chain if r.id[0] == ' ']
+                if len(residues) > 1:
+                    for i in range(len(residues)-1):
+                        if residues[i+1].id[1] - residues[i].id[1] > 1:
+                            warnings.append(f"Gap in sequence between residues {residues[i].id} and {residues[i+1].id}")
+        
+        logger.info(f"Structure validation complete. Valid: {is_valid}")
+        return is_valid, errors, warnings
+        
+    except Exception as e:
+        error_msg = f"Error validating structure: {str(e)}"
+        logger.error(error_msg)
+        errors.append(error_msg)
+        return False, errors, warnings
+
+def prepare_with_pdbfixer(input_file: str, output_file: str, settings: Dict[str, Any]) -> None:
+    """Prepare protein structure using PDBFixer."""
+    logger.info(f"Preparing protein structure with PDBFixer: {input_file}")
+    
+    try:
+        from openmm.app import PDBFile
+        from openmm import unit
+        
+        # Create PDBFixer object
+        fixer = pdbfixer.PDBFixer(input_file)
+        
+        # Apply fixes based on settings
+        if settings.get('addMissingResidues', True):
+            fixer.findMissingResidues()
+            fixer.findNonstandardResidues()
+            fixer.replaceNonstandardResidues()
+            fixer.removeHeterogens(keepWater=not settings.get('removeWater', True))
+            fixer.findMissingAtoms()
+            fixer.addMissingAtoms()
+        
+        if settings.get('addMissingHydrogens', True):
+            fixer.addMissingHydrogens(settings.get('pH', 7.4))
+        
+        # Save the fixed structure
+        PDBFile.writeFile(fixer.topology, fixer.positions, open(output_file, 'w'))
+        logger.info(f"Successfully prepared structure: {output_file}")
+        
+    except Exception as e:
+        logger.error(f"Error in protein preparation: {str(e)}")
+        raise
+
+def convert_to_pdbqt(pdb_file: str, pdbqt_file: str) -> None:
+    """Convert PDB file to PDBQT format using OpenBabel."""
+    logger.info(f"Converting PDB to PDBQT: {pdb_file}")
+    
+    try:
+        obConversion = openbabel.OBConversion()
+        obConversion.SetInAndOutFormats("pdb", "pdbqt")
+        
+        mol = openbabel.OBMol()
+        obConversion.ReadFile(mol, pdb_file)
+        
+        # Add hydrogens and compute Gasteiger charges
+        mol.AddHydrogens()
+        mol.CorrectForPH(7.4)
+        
+        # Write PDBQT file
+        obConversion.WriteFile(mol, pdbqt_file)
+        logger.info(f"Successfully converted to PDBQT: {pdbqt_file}")
+        
+    except Exception as e:
+        logger.error(f"Error converting to PDBQT: {str(e)}")
+        raise
+
+def download_alphafold_pdb(uniprot_id: str, output_path: str) -> bool:
+    """Download a PDB file from AlphaFold DB by UniProt ID."""
+    url = f"https://alphafold.ebi.ac.uk/files/AF-{uniprot_id}-F1-model_v4.pdb"
+    logger.info(f"Attempting to download AlphaFold structure for UniProt ID: {uniprot_id}")
+    response = requests.get(url)
+    if response.status_code == 200:
+        with open(output_path, "w") as f:
+            f.write(response.text)
+        logger.info(f"Successfully downloaded AlphaFold PDB: {output_path}")
+        return True
+    else:
+        logger.warning(f"AlphaFold structure not found for UniProt ID: {uniprot_id}")
         return False
 
-def check_openbabel():
-    """Check if OpenBabel is available and return its path."""
-    logger.info("Checking OpenBabel availability")
-    
-    # Check conda environment first
-    conda_path = os.environ.get('CONDA_PREFIX')
-    if conda_path:
-        logger.info(f"Found conda environment at: {conda_path}")
-        # Use the exact path where OpenBabel is installed in conda
-        obabel_path = os.path.join(conda_path, 'Library', 'bin', 'obabel.exe')
-        logger.info(f"Checking OpenBabel at: {obabel_path}")
+def process_protein(protein_data: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, Any]:
+    """Process a single protein structure, using AlphaFold as primary source, RCSB as fallback."""
+    try:
+        protein_id = protein_data['id']
+        pdb_id = protein_data.get('pdb_id')
+        uniprot_id = protein_data.get('uniprot_id')
+        sequence = protein_data.get('sequence')
         
-        if os.path.exists(obabel_path):
+        logger.info(f"Processing protein {protein_id}: PDB={pdb_id}, UniProt={uniprot_id}")
+        
+        # Create output directories
+        pdb_dir = os.path.join('prepared_structures', protein_id, 'pdb')
+        pdbqt_dir = os.path.join('prepared_structures', protein_id, 'pdbqt')
+        os.makedirs(pdb_dir, exist_ok=True)
+        os.makedirs(pdbqt_dir, exist_ok=True)
+        
+        # Define file paths
+        downloaded_pdb = os.path.join(pdb_dir, f"{protein_id}_source.pdb")  # Source file (AlphaFold or RCSB)
+        input_pdb = os.path.join(pdb_dir, f"{protein_id}_input.pdb")  # Preprocessed file
+        prepared_pdb = os.path.join(pdb_dir, f"{protein_id}_prepared.pdb")
+        prepared_pdbqt = os.path.join(pdbqt_dir, f"{protein_id}_prepared.pdbqt")
+        
+        # 1. Try AlphaFold by UniProt ID
+        got_structure = False
+        if uniprot_id:
+            got_structure = download_alphafold_pdb(uniprot_id, downloaded_pdb)
+        
+        # 2. If AlphaFold fails, try RCSB by PDB ID
+        if not got_structure and pdb_id:
             try:
-                # Use -H option which shows help without requiring input files
-                result = subprocess.run([obabel_path, '-H'], 
-                                     capture_output=True, 
-                                     text=True, 
-                                     check=True)
-                logger.info(f"Found OpenBabel in conda environment: {obabel_path}")
-                # Extract version from help output
-                version_line = [line for line in result.stdout.split('\n') if 'Open Babel' in line][0]
-                logger.info(f"OpenBabel version: {version_line}")
-                return obabel_path
+                download_pdb(pdb_id, pdb_dir)
+                rcsb_pdb_path = os.path.join(pdb_dir, f"{pdb_id}.pdb")
+                import shutil
+                shutil.copy2(rcsb_pdb_path, downloaded_pdb)
+                got_structure = True
             except Exception as e:
-                logger.error(f"Error checking OpenBabel at {obabel_path}: {str(e)}")
-    
-    # If not found in conda, check other possible locations
-    possible_paths = [
-        'C:\\Program Files\\miniconda3\\envs\\openbabel_env\\Library\\bin\\obabel.exe',
-        'obabel'  # If it's in PATH
-    ]
-    
-    for path in possible_paths:
-        logger.info(f"Checking path: {path}")
-        try:
-            # Use -H option which shows help without requiring input files
-            result = subprocess.run([path, '-H'], 
-                                 capture_output=True, 
-                                 text=True, 
-                                 check=True)
-            logger.info(f"Found OpenBabel at: {path}")
-            # Extract version from help output
-            version_line = [line for line in result.stdout.split('\n') if 'Open Babel' in line][0]
-            logger.info(f"OpenBabel version: {version_line}")
-            return path
-        except Exception as e:
-            logger.error(f"Error checking OpenBabel at {path}: {str(e)}")
-            continue
-    
-    raise Exception("OpenBabel not found. Please install OpenBabel and ensure it's in your PATH.")
-
-def create_pdb_from_sequence(sequence, output_file):
-    """Create a basic PDB structure from FASTA sequence"""
-    logger.info(f"Creating PDB from sequence, output file: {output_file}")
-    try:
-        # Remove header lines and clean sequence
-        lines = sequence.strip().split('\n')
-        clean_sequence = ''
-        for line in lines:
-            if not line.startswith('>'):
-                clean_sequence += line.strip()
+                logger.error(f"Failed to download from RCSB: {e}")
+                got_structure = False
         
-        logger.info(f"Cleaned sequence length: {len(clean_sequence)}")
-        
-        # Create a basic extended chain structure
-        with open(output_file, 'w') as f:
-            f.write("HEADER    PROTEIN                                 00-XXX-00   XXXX\n")
-            f.write("TITLE     PROTEIN FROM SEQUENCE\n")
-            
-            atom_num = 1
-            residue_num = 1
-            
-            # Standard amino acid codes
-            aa_to_three = {
-                'A': 'ALA', 'R': 'ARG', 'N': 'ASN', 'D': 'ASP', 'C': 'CYS',
-                'Q': 'GLN', 'E': 'GLU', 'G': 'GLY', 'H': 'HIS', 'I': 'ILE',
-                'L': 'LEU', 'K': 'LYS', 'M': 'MET', 'F': 'PHE', 'P': 'PRO',
-                'S': 'SER', 'T': 'THR', 'W': 'TRP', 'Y': 'TYR', 'V': 'VAL'
-            }
-            
-            x, y, z = 0.0, 0.0, 0.0
-            
-            for i, aa in enumerate(clean_sequence):
-                if aa.upper() in aa_to_three:
-                    res_name = aa_to_three[aa.upper()]
-                    
-                    # CA atom (simplified backbone)
-                    f.write(f"ATOM  {atom_num:5d}  CA  {res_name} A{residue_num:4d}    {x:8.3f}{y:8.3f}{z:8.3f}  1.00 20.00           C\n")
-                    atom_num += 1
-                    residue_num += 1
-                    
-                    # Move to next position (simplified extended chain)
-                    x += 3.8
-            
-            f.write("END\n")
-        
-        logger.info(f"Successfully created PDB file with {residue_num-1} residues")
-        return output_file
-        
-    except Exception as e:
-        logger.error(f"Failed to create PDB from sequence: {str(e)}")
-        raise Exception(f"Failed to create PDB from sequence: {str(e)}")
-
-def analyze_pdb_structure(pdb_file):
-    """Analyze PDB structure and extract information"""
-    logger.info(f"Analyzing PDB structure: {pdb_file}")
-    try:
-        # For files that might not be valid PDB format, do basic analysis
-        with open(pdb_file, 'r') as f:
-            content = f.read()
-        
-        lines = content.split('\n')
-        atom_count = len([line for line in lines if line.startswith('ATOM')])
-        
-        analysis = {
-            'num_models': 1,
-            'chains': [{'id': 'A', 'residues': atom_count, 'atoms': atom_count}],
-            'residue_count': atom_count,
-            'atom_count': atom_count,
-            'missing_residues': [],
-            'hetero_atoms': []
-        }
-        
-        logger.info(f"Analysis results: {json.dumps(analysis, indent=2)}")
-        return analysis
-        
-    except Exception as e:
-        logger.error(f"Error analyzing PDB structure: {str(e)}")
-        # Return basic analysis if parsing fails
-        return {
-            'num_models': 1,
-            'chains': [{'id': 'A', 'residues': 0, 'atoms': 0}],
-            'residue_count': 0,
-            'atom_count': 0,
-            'missing_residues': [],
-            'hetero_atoms': []
-        }
-
-def prepare_with_openbabel(input_file, output_file, preparation_settings):
-    """Prepare protein structure using OpenBabel."""
-    logger.info(f"Preparing protein with OpenBabel: {input_file} -> {output_file}")
-    logger.info(f"Preparation settings: {json.dumps(preparation_settings, indent=2)}")
-    
-    try:
-        obabel_path = check_openbabel()
-        
-        # Build OpenBabel command
-        cmd = [
-            obabel_path,
-            input_file,
-            '-O', output_file,
-            '-xr',  # Remove non-standard residues
-            '-p', str(preparation_settings.get('ph', 7.4)),  # Set pH
-        ]
-        
-        # Add preparation options
-        if preparation_settings.get('add_hydrogens', True):
-            cmd.append('-h')
-        if preparation_settings.get('assign_charges', True):
-            cmd.append('-c')
-        if preparation_settings.get('remove_heteroatoms', True):
-            cmd.append('-d')
-        if preparation_settings.get('remove_water', True):
-            cmd.append('-x')
-            
-        logger.info(f"Executing OpenBabel command: {' '.join(cmd)}")
-        
-        # Run OpenBabel
-        result = subprocess.run(cmd, capture_output=True, text=True, check=True)
-        
-        # Check if output file was created and has content
-        if not os.path.exists(output_file) or os.path.getsize(output_file) == 0:
-            raise Exception("OpenBabel created an empty output file")
-            
-        logger.info("OpenBabel preparation completed successfully")
-        logger.info(f"Output file created: {output_file}")
-        
-        return {
-            'status': 'success',
-            'output_file': output_file
-        }
-        
-    except subprocess.CalledProcessError as e:
-        error_msg = f"OpenBabel failed: {e.stderr}"
-        logger.error(error_msg)
-        raise Exception(error_msg)
-    except Exception as e:
-        error_msg = f"OpenBabel preparation failed: {str(e)}"
-        logger.error(error_msg)
-        raise Exception(error_msg)
-
-def validate_protein_structure(pdb_file):
-    """Validate protein structure"""
-    logger.info(f"Validating protein structure: {pdb_file}")
-    try:
-        # Basic validation - check if file exists and has content
-        if not os.path.exists(pdb_file):
-            logger.error("File does not exist")
+        if not got_structure:
+            error_msg = "No structure found in AlphaFold or RCSB for this protein. Please provide a valid UniProt or PDB ID."
+            logger.error(error_msg)
             return {
-                'is_valid': False,
-                'errors': ['File does not exist'],
-                'warnings': []
+                "status": "error",
+                "error": error_msg,
+                "analysis": {},
+                "validation": {
+                    "is_valid": False,
+                    "errors": [error_msg],
+                    "warnings": []
+                }
             }
         
-        with open(pdb_file, 'r') as f:
-            content = f.read().strip()
-        
-        if not content:
-            logger.error("File is empty")
-            return {
-                'is_valid': False,
-                'errors': ['File is empty'],
-                'warnings': []
-            }
-        
-        # Check for basic PDB format
-        lines = content.split('\n')
-        has_atoms = any(line.startswith('ATOM') for line in lines)
-        
-        validation = {
-            'is_valid': has_atoms,
-            'errors': [] if has_atoms else ['No ATOM records found'],
-            'warnings': []
-        }
-        
-        logger.info(f"Validation results: {json.dumps(validation, indent=2)}")
-        return validation
-        
-    except Exception as e:
-        logger.error(f"Validation failed: {str(e)}")
-        return {
-            'is_valid': False,
-            'errors': [f"Validation failed: {str(e)}"],
-            'warnings': []
-        }
-
-def process_protein(protein_data, preparation_settings):
-    """Process a single protein."""
-    logger.info(f"Processing protein {protein_data['id']}: {protein_data['name']}")
-    
-    # Create temporary directory
-    temp_dir = tempfile.mkdtemp()
-    logger.info(f"Created temporary directory: {temp_dir}")
-    
-    try:
-        # Download PDB file
-        pdb_id = protein_data['pdb_id']
-        input_file = os.path.join(temp_dir, f"{protein_data['id']}_input.pdb")
-        if not download_pdb(pdb_id, input_file):
-            raise Exception(f"Failed to download PDB file for {pdb_id}")
-            
-        # Prepare with OpenBabel
-        output_file = os.path.join(temp_dir, f"{protein_data['id']}_prepared.pdbqt")
-        prep_result = prepare_with_openbabel(input_file, output_file, preparation_settings)
-        
-        # Read the prepared PDBQT content
-        with open(output_file, 'r') as f:
-            pdbqt_content = f.read()
-            
-        return {
-            'status': 'success',
-            'protein_id': protein_data['id'],
-            'prepared_pdbqt': pdbqt_content,
-            'preparation_settings': preparation_settings
-        }
-        
-    except Exception as e:
-        logger.error(f"Error in process_protein: {str(e)}")
-        raise
-    finally:
-        # Clean up temporary directory
         try:
-            shutil.rmtree(temp_dir)
-        except Exception as e:
-            logger.error(f"Error cleaning up temporary directory: {str(e)}")
+            # Copy source file to input file for preprocessing
+            import shutil
+            shutil.copy2(downloaded_pdb, input_pdb)
+            
+            # Preprocess the input file
+            preprocess_pdb(input_pdb, input_pdb)
+            
+            # Validate structure
+            is_valid, errors, warnings = validate_protein_structure(input_pdb)
+            if not is_valid:
+                raise ValueError(f"Invalid protein structure: {', '.join(errors)}")
+            
+            # Prepare structure
+            prepare_with_pdbfixer(input_pdb, prepared_pdb, settings)
+            convert_to_pdbqt(prepared_pdb, prepared_pdbqt)
+            
+            return {
+                "status": "success",
+                "protein_id": protein_id,
+                "prepared_files": {
+                    "pdb": prepared_pdb,
+                    "pdbqt": prepared_pdbqt
+                },
+                "preparation_settings": settings,
+                "warnings": warnings
+            }
+            
+        except ValueError as e:
+            # Clean up any created files on error
+            for file_path in [downloaded_pdb, input_pdb, prepared_pdb, prepared_pdbqt]:
+                if os.path.exists(file_path):
+                    try:
+                        os.remove(file_path)
+                    except Exception as clean_up_error:
+                        logger.error(f"Error during cleanup of {file_path}: {clean_up_error}")
+            raise e
+        
+    except Exception as e:
+        error_msg = f"Error processing protein: {str(e)}"
+        logger.error(error_msg)
+        return {
+            "status": "error",
+            "error": error_msg,
+            "analysis": {},
+            "validation": {
+                "is_valid": False,
+                "errors": [error_msg],
+                "warnings": []
+            }
+        }
 
 def main():
-    """Main function to process protein data from command line arguments."""
+    """Main function to process proteins."""
     try:
-        # Get input data from command line arguments
-        if len(sys.argv) != 2:
-            raise Exception("Usage: python protein_processor.py '{\"protein_data\": {...}, \"preparation_settings\": {...}}'")
-            
-        input_data = json.loads(sys.argv[1])
-        protein_data = input_data['protein_data']
-        preparation_settings = input_data['preparation_settings']
+        # Read input from stdin
+        input_data = json.loads(sys.stdin.read())
+        
+        # Extract protein data and settings from the input format
+        protein_data = input_data.get('protein_data', {})
+        settings = input_data.get('preparation_settings', {})
+        
+        if not protein_data:
+            raise ValueError("No protein data provided")
+        
+        # Map preparation settings to match PDBFixer parameters
+        pdbfixer_settings = {
+            "addMissingResidues": True,
+            "addMissingAtoms": True,
+            "addMissingHydrogens": settings.get("add_hydrogens", True),
+            "pH": settings.get("ph", 7.4),
+            "removeWater": settings.get("remove_water", True),
+            "removeHeterogens": settings.get("remove_heteroatoms", True)
+        }
         
         # Process the protein
-        result = process_protein(protein_data, preparation_settings)
+        result = process_protein(protein_data, pdbfixer_settings)
         
         # Output result as JSON
-        print(json.dumps(result))
+        print(json.dumps(result, indent=2))
         
-    except Exception as e:
-        logger.error(f"Error in main: {str(e)}")
+    except json.JSONDecodeError as e:
         error_result = {
-            'status': 'error',
-            'error': str(e)
+            "status": "error",
+            "error": f"Invalid JSON input: {str(e)}",
+            "analysis": {},
+            "validation": {
+                "is_valid": False,
+                "errors": [f"Invalid JSON input: {str(e)}"],
+                "warnings": []
+            }
         }
-        print(json.dumps(error_result))
+        print(json.dumps(error_result, indent=2))
+        sys.exit(1)
+    except Exception as e:
+        error_result = {
+            "status": "error",
+            "error": str(e),
+            "analysis": {},
+            "validation": {
+                "is_valid": False,
+                "errors": [str(e)],
+                "warnings": []
+            }
+        }
+        print(json.dumps(error_result, indent=2))
         sys.exit(1)
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

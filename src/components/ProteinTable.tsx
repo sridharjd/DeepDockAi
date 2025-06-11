@@ -1,4 +1,3 @@
-
 import React from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -14,6 +13,7 @@ const ProteinTable = () => {
       bindingSites: '2',
       chains: 'A, B',
       status: 'Processed',
+      structure_source: 'alphafold',
     },
     {
       pdbId: '1HTM',
@@ -22,6 +22,7 @@ const ProteinTable = () => {
       bindingSites: '1',
       chains: 'A, B',
       status: 'Processing',
+      structure_source: 'rcsb',
     },
     {
       pdbId: '3CL7',
@@ -30,6 +31,7 @@ const ProteinTable = () => {
       bindingSites: '3',
       chains: 'A',
       status: 'Processed',
+      structure_source: 'unknown',
     },
   ];
 
@@ -66,6 +68,7 @@ const ProteinTable = () => {
                 <th className="text-left py-3 px-2 font-medium text-slate-600">Resolution</th>
                 <th className="text-left py-3 px-2 font-medium text-slate-600">Chains</th>
                 <th className="text-left py-3 px-2 font-medium text-slate-600">Binding Sites</th>
+                <th className="text-left py-3 px-2 font-medium text-slate-600">Source</th>
                 <th className="text-left py-3 px-2 font-medium text-slate-600">Status</th>
                 <th className="text-left py-3 px-2 font-medium text-slate-600">Actions</th>
               </tr>
@@ -82,6 +85,11 @@ const ProteinTable = () => {
                   <td className="py-3 px-2 text-slate-700">{protein.resolution}</td>
                   <td className="py-3 px-2 text-slate-700">{protein.chains}</td>
                   <td className="py-3 px-2 text-slate-700">{protein.bindingSites}</td>
+                  <td className="py-3 px-2 text-slate-700">
+                    <Badge>
+                      {protein.structure_source === 'alphafold' ? 'AlphaFold' : protein.structure_source === 'rcsb' ? 'RCSB' : 'Unknown'}
+                    </Badge>
+                  </td>
                   <td className="py-3 px-2">
                     <Badge className={getStatusColor(protein.status)}>
                       {protein.status}

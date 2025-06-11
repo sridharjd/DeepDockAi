@@ -87,6 +87,12 @@ CREATE TABLE proteins (
     INDEX idx_status (preparation_status)
 );
 
+-- Add new columns for prepared file paths
+ALTER TABLE proteins
+ADD COLUMN prepared_pdb_path VARCHAR(255) AFTER structure_file_url,
+ADD COLUMN prepared_pdbqt_path VARCHAR(255) AFTER prepared_pdb_path,
+ADD COLUMN preparation_settings JSON AFTER prepared_pdbqt_path;
+
 -- Create ligands table with TPSA column
 CREATE TABLE ligands (
     id VARCHAR(36) PRIMARY KEY DEFAULT (UUID()),

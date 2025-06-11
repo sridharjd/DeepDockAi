@@ -1,4 +1,3 @@
-
 const express = require('express');
 const mysql = require('mysql2/promise');
 const { v4: uuidv4 } = require('uuid');
@@ -40,6 +39,7 @@ module.exports = (io) => {
       const {
         name,
         pdb_id = null,
+        uniprot_id = null,
         description = null,
         sequence = null,
         prepared_sequence = null,
@@ -56,14 +56,16 @@ module.exports = (io) => {
 
       const [result] = await pool.execute(
         `INSERT INTO proteins (
-          id, name, pdb_id, description, sequence, prepared_sequence,
+          id, name, pdb_id, uniprot_id, description, sequence, prepared_sequence,
           preparation_status, preparation_settings, resolution, method, chains, residues,
           selected_chains, binding_sites, grid_settings, selected, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          proteinId, name, pdb_id, description, sequence, prepared_sequence,
+          proteinId, name, pdb_id, uniprot_id, description, sequence, prepared_sequence,
           preparation_status, JSON.stringify(preparation_settings), resolution, method, chains, residues,
-          JSON.stringify(selected_chains), JSON.stringify(binding_sites), JSON.stringify(grid_settings), false, req.user.id
+          JSON.stringify(selected_chains), JSON.stringify(binding_sites), JSON.stringify(grid_settings), false, req.user.id,
+          new Date().toISOString().slice(0, 19).replace('T', ' '),
+          new Date().toISOString().slice(0, 19).replace('T', ' ')
         ]
       );
 
@@ -86,7 +88,7 @@ module.exports = (io) => {
       
       // Only include defined values to avoid undefined binding
       const allowedFields = [
-        'name', 'pdb_id', 'description', 'sequence', 'prepared_sequence',
+        'name', 'pdb_id', 'uniprot_id', 'description', 'sequence', 'prepared_sequence',
         'preparation_status', 'preparation_settings', 'resolution', 'method', 'chains', 'residues',
         'selected_chains', 'binding_sites', 'grid_settings', 'selected'
       ];

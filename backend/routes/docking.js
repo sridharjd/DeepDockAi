@@ -26,7 +26,7 @@ module.exports = (io) => {
       const ligandPlaceholders = ligand_ids.map(() => '?').join(',');
       
       const [proteins] = await pool.execute(
-        `SELECT * FROM proteins WHERE id IN (${proteinPlaceholders}) AND created_by = ? AND preparation_status = 'completed'`,
+        `SELECT *, prepared_pdb_path, prepared_pdbqt_path FROM proteins WHERE id IN (${proteinPlaceholders}) AND created_by = ? AND preparation_status = 'completed'`,
         [...protein_ids, req.user.id]
       );
 
@@ -85,7 +85,8 @@ module.exports = (io) => {
               protein: {
                 id: protein.id,
                 name: protein.name,
-                prepared_pdbqt: protein.prepared_pdbqt,
+                prepared_pdb_path: protein.prepared_pdb_path,
+                prepared_pdbqt_path: protein.prepared_pdbqt_path,
                 grid_settings: protein.grid_settings
               },
               ligands: [{

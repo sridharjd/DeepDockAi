@@ -13,7 +13,7 @@ async function run() {
     const pythonScript = path.join(__dirname, '../python/protein_processor.py');
     console.log('[Python Worker] Python script path:', pythonScript);
     
-    // Prepare arguments
+    // Prepare input data
     const inputData = {
       protein_data: protein,
       preparation_settings: preparation_settings
@@ -22,8 +22,7 @@ async function run() {
     console.log('[Python Worker] Spawning Python process');
     // Spawn Python process
     const pythonProcess = spawn('C:\\Users\\mukes\\miniconda3\\envs\\openbabel_env\\python.exe', [
-      pythonScript,
-      JSON.stringify(inputData)
+      pythonScript
     ], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
@@ -46,6 +45,10 @@ async function run() {
       console.error('[Python Worker] Python stderr:', error);
       stderr += error;
     });
+
+    // Write input data to Python process stdin
+    pythonProcess.stdin.write(JSON.stringify(inputData));
+    pythonProcess.stdin.end();
 
     pythonProcess.on('close', (code) => {
       console.log(`[Python Worker] Python process exited with code ${code}`);

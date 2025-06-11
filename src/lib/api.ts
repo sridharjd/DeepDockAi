@@ -69,14 +69,22 @@ class ApiClient {
   async createProtein(data: any) {
     return this.request<any>('/proteins', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify({
+        ...data,
+        uniprot_id: data.uniprot_id,
+        structure_source: data.structure_source,
+      }),
     });
   }
 
   async updateProtein(id: string, data: any) {
     return this.request<any>(`/proteins/${id}`, {
       method: 'PUT',
-      body: JSON.stringify(data),
+      body: JSON.stringify({
+        ...data,
+        uniprot_id: data.uniprot_id,
+        structure_source: data.structure_source,
+      }),
     });
   }
 

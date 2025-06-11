@@ -81,7 +81,8 @@ async function runDocking(jobId, combinations, docking_settings) {
 
         // Write protein file
         const proteinFile = path.join(combinationDir, 'protein.pdbqt');
-        await fs.writeFile(proteinFile, protein.prepared_pdbqt);
+        const proteinPdbqtContent = await fs.readFile(protein.prepared_pdbqt_path, 'utf8');
+        await fs.writeFile(proteinFile, proteinPdbqtContent);
         console.log(`Wrote protein file: ${proteinFile}`);
 
         // Process each ligand

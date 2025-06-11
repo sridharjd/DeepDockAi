@@ -21,7 +21,7 @@ interface ProteinPreparationWorkflowProps {
 
 const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({ organizationId }) => {
   const [activeTab, setActiveTab] = useState('input');
-  const [inputMethod, setInputMethod] = useState<'pdb_id' | 'file' | 'sequence'>('pdb_id');
+  const [inputMethod, setInputMethod] = useState<'pdb_id' | 'uniprot_id' | 'file' | 'sequence'>('pdb_id');
   const [pdbId, setPdbId] = useState('');
   const [fastaSequence, setFastaSequence] = useState('');
   const [proteinName, setProteinName] = useState('');
@@ -31,6 +31,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
   const [viewerModalOpen, setViewerModalOpen] = useState(false);
   const [selectedProtein, setSelectedProtein] = useState<any>(null);
   const [selectedProteins, setSelectedProteins] = useState<string[]>([]);
+  const [uniprotId, setUniprotId] = useState('');
 
   // Preparation settings
   const [preparationSettings, setPreparationSettings] = useState({
@@ -53,6 +54,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
     try {
       let sequence = '';
       let pdb_id_value = null;
+      let uniprot_id_value = null;
 
       if (inputMethod === 'pdb_id') {
         if (!pdbId.trim()) {
@@ -103,6 +105,17 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
         const data = await response.json();
         sequence = data.sequence;
         pdb_id_value = data.pdb_id;
+      } else if (inputMethod === 'uniprot_id') {
+        if (!uniprotId.trim()) {
+          toast({
+            variant: "destructive",
+            title: "Error",
+            description: "Please enter a UniProt ID",
+          });
+          return;
+        }
+        uniprot_id_value = uniprotId;
+        // Optionally, fetch sequence from UniProt API here if needed
       } else if (inputMethod === 'file') {
         if (!selectedFile) {
           toast({
@@ -131,6 +144,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
       const proteinData = {
         name: proteinName || `Protein_${Date.now()}`,
         pdb_id: pdb_id_value,
+        uniprot_id: uniprot_id_value,
         description,
         sequence,
         preparation_status: 'pending' as const,
@@ -324,7 +338,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                 <CardContent className="space-y-4">
                   <div>
                     <Label>Input Method</Label>
-                    <Select value={inputMethod} onValueChange={(value: 'pdb_id' | 'file' | 'sequence') => setInputMethod(value)}>
+                    <Select value={inputMethod} onValueChange={(value: 'pdb_id' | 'uniprot_id' | 'file' | 'sequence') => setInputMethod(value)}>
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>
@@ -333,6 +347,12 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                           <div className="flex items-center space-x-2">
                             <Database className="h-4 w-4" />
                             <span>PDB ID</span>
+                          </div>
+                        </SelectItem>
+                        <SelectItem value="uniprot_id">
+                          <div className="flex items-center space-x-2">
+                            <Database className="h-4 w-4" />
+                            <span>UniProt ID</span>
                           </div>
                         </SelectItem>
                         <SelectItem value="file">
@@ -381,6 +401,19 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                         onChange={(e) => setPdbId(e.target.value.toUpperCase())}
                         placeholder="e.g., 1ABC"
                         maxLength={4}
+                      />
+                    </div>
+                  )}
+
+                  {inputMethod === 'uniprot_id' && (
+                    <div>
+                      <Label htmlFor="uniprot-id">UniProt ID</Label>
+                      <Input
+                        id="uniprot-id"
+                        value={uniprotId}
+                        onChange={(e) => setUniprotId(e.target.value.toUpperCase())}
+                        placeholder="e.g., P12345"
+                        maxLength={10}
                       />
                     </div>
                   )}

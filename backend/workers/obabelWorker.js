@@ -1,60 +1,49 @@
 const { parentPort, workerData } = require('worker_threads');
 const { execSync } = require('child_process');
 const path = require('path');
+const fs = require('fs'); // Import fs for temporary file operations
+const os = require('os'); // Import os for temporary directory creation
 
-const { inputFile, outputFile, preparationSettings, selectedChains } = workerData;
+const { ligandSmiles, outputFormat } = workerData;
 
 try {
-  let command = `obabel ${inputFile} -O ${outputFile}`;
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'obabel-ligand-'));
+  const inputSmilesFile = path.join(tempDir, 'input.smi');
+  const outputPdbqtFile = path.join(tempDir, `output.${outputFormat}`);
+
+  // Write SMILES string to a temporary file
+  fs.writeFileSync(inputSmilesFile, ligandSmiles);
+
+  let command = `obabel ${inputSmilesFile} -O ${outputPdbqtFile}`;
   const statusUpdates = {};
 
-  // Apply preparation settings
-  if (preparationSettings.remove_water) {
-    command += ' -r';
-    statusUpdates.remove_water = 'completed';
-  } else {
-    statusUpdates.remove_water = 'skipped';
-  }
+  // Add common preparation flags for ligands (e.g., adding hydrogens, calculating charges)
+  // These flags are typically applied during conversion to PDBQT for docking
+  command += ' -h'; // Add hydrogens
+  command += ' -p 7.4'; // Set pH for protonation (common for docking)
+  command += ' --gen3d'; // Generate 3D coordinates if not present
 
-  if (preparationSettings.add_hydrogens) {
-    command += ' -h';
-    statusUpdates.add_hydrogens = 'completed';
-  } else {
-    statusUpdates.add_hydrogens = 'skipped';
-  }
+  // Apply output format
+  command += ` -o ${outputFormat}`;
 
-  if (preparationSettings.assign_charges) {
-    command += ' -p ' + preparationSettings.ph;
-    statusUpdates.assign_charges = 'completed';
-  } else {
-    statusUpdates.assign_charges = 'skipped';
-  }
+  // Execute the command
+  execSync(command, { encoding: 'utf-8' });
 
-  if (preparationSettings.remove_heteroatoms) {
-    command += ' --strip';
-    statusUpdates.remove_heteroatoms = 'completed';
-  } else {
-    statusUpdates.remove_heteroatoms = 'skipped';
-  }
+  // Read the generated PDBQT content
+  const pdbqtContent = fs.readFileSync(outputPdbqtFile, 'utf8');
 
-  if (preparationSettings.optimize_side_chains) {
-    // Placeholder for optimization logic (Open Babel may not directly support this)
-    statusUpdates.optimize_side_chains = 'completed';
-  } else {
-    statusUpdates.optimize_side_chains = 'skipped';
-  }
+  // Clean up temporary files
+  fs.unlinkSync(inputSmilesFile);
+  fs.unlinkSync(outputPdbqtFile);
+  fs.rmdirSync(tempDir);
 
-  if (preparationSettings.output_format) {
-    command += ` -o ${preparationSettings.output_format}`;
-  }
-
-  // Handle chain selection (placeholder)
-  if (selectedChains && selectedChains.length > 0) {
-    console.log(`Filtering chains: ${selectedChains.join(', ')}`);
-  }
-
-  const output = execSync(command, { encoding: 'utf-8' });
-  parentPort.postMessage({ status: 'success', outputFile, warnings: output, statusUpdates });
+  parentPort.postMessage({ status: 'success', pdbqtContent, preparedSmiles: ligandSmiles });
 } catch (error) {
+  console.error('[obabelWorker] Error during ligand processing:', error.message);
+  // Clean up temp directory on error too
+  const tempDir = path.join(os.tmpdir(), 'obabel-ligand-'); // Reconstruct tempDir path
+  if (fs.existsSync(tempDir)) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+  }
   parentPort.postMessage({ status: 'error', error: error.message, statusUpdates: {} });
 }

@@ -14,6 +14,9 @@ import subprocess
 import tempfile
 import argparse
 import traceback
+import logging
+
+logger = logging.getLogger(__name__)
 
 def validate_smiles(smiles):
     """Validate SMILES string using RDKit"""
@@ -79,33 +82,56 @@ def generate_3d_conformer(smiles, output_file):
         raise Exception(f"3D conformer generation failed: {str(e)}")
 
 def check_openbabel():
-    """Check if OpenBabel is available"""
-    try:
-        # Try to find OpenBabel in common installation locations
-        possible_paths = [
-            'obabel',  # Try PATH first
-            'C:\\Program Files\\OpenBabel-3.1.1\\obabel.exe',  # User provided path
-            'C:\\Program Files\\OpenBabel-3.1.1\\bin\\obabel.exe',
-            'C:\\Program Files (x86)\\OpenBabel-3.1.1\\bin\\obabel.exe',
-            'C:\\OpenBabel-3.1.1\\bin\\obabel.exe'
-        ]
+    """Check if OpenBabel is available and return its path."""
+    logger.info("Checking OpenBabel availability")
+    
+    # Check conda environment first
+    conda_path = os.environ.get('CONDA_PREFIX')
+    if conda_path:
+        logger.info(f"Found conda environment at: {conda_path}")
+        # Use the exact path where OpenBabel is installed in conda
+        obabel_path = os.path.join(conda_path, 'Library', 'bin', 'obabel.exe')
+        logger.info(f"Checking OpenBabel at: {obabel_path}")
         
-        for path in possible_paths:
+        if os.path.exists(obabel_path):
             try:
-                print(f"Trying OpenBabel path: {path}", file=sys.stderr)
-                result = subprocess.run([path, '-V'], capture_output=True, text=True)
-                print(f"Result for {path}: returncode={result.returncode}, stdout={result.stdout}, stderr={result.stderr}", file=sys.stderr)
-                if result.returncode == 0:
-                    print(f"Found OpenBabel at: {path}", file=sys.stderr)
-                    return path
+                # Use -H option which shows help without requiring input files
+                result = subprocess.run([obabel_path, '-H'], 
+                                     capture_output=True, 
+                                     text=True, 
+                                     check=True)
+                logger.info(f"Found OpenBabel in conda environment: {obabel_path}")
+                # Extract version from help output
+                version_line = [line for line in result.stdout.split('\n') if 'Open Babel' in line][0]
+                logger.info(f"OpenBabel version: {version_line}")
+                return obabel_path
             except Exception as e:
-                print(f"Exception when trying {path}: {e}", file=sys.stderr)
-                continue
-        
-        return False
-    except Exception as e:
-        print(f"Error checking OpenBabel: {str(e)}", file=sys.stderr)
-        return False
+                logger.error(f"Error checking OpenBabel at {obabel_path}: {str(e)}")
+    
+    # If not found in conda, check other possible locations
+    possible_paths = [
+        'C:\\Program Files\\miniconda3\\envs\\openbabel_env\\Library\\bin\\obabel.exe',
+        'obabel'  # If it's in PATH
+    ]
+    
+    for path in possible_paths:
+        logger.info(f"Checking path: {path}")
+        try:
+            # Use -H option which shows help without requiring input files
+            result = subprocess.run([path, '-H'], 
+                                 capture_output=True, 
+                                 text=True, 
+                                 check=True)
+            logger.info(f"Found OpenBabel at: {path}")
+            # Extract version from help output
+            version_line = [line for line in result.stdout.split('\n') if 'Open Babel' in line][0]
+            logger.info(f"OpenBabel version: {version_line}")
+            return path
+        except Exception as e:
+            logger.error(f"Error checking OpenBabel at {path}: {str(e)}")
+            continue
+    
+    raise Exception("OpenBabel not found. Please install OpenBabel and ensure it's in your PATH.")
 
 def prepare_with_openbabel(input_file, output_file, settings):
     """Prepare ligand using OpenBabel"""

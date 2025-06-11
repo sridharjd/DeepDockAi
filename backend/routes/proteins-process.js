@@ -52,20 +52,36 @@ router.post('/process', async (req, res) => {
                 worker.on('message', async (message) => {
                     console.log(`[Protein Processing] Worker message for protein ${protein.id}:`, message);
                     
+                    const preparedPdbPath = message.prepared_files?.pdb || null;
+                    const preparedPdbqtPath = message.prepared_files?.pdbqt || null;
+                    const pythonWarnings = message.warnings || [];
+                    const pythonErrors = message.errors || [];
+                    let statusDetails = null;
+
                     if (message.status === 'success') {
+                        statusDetails = { warnings: pythonWarnings };
                         try {
+                            // Add this logging right before the update
+                            console.log(`[Protein Processing] Attempting to update protein ${protein.id} with paths:`);
+                            console.log(`[Protein Processing] PDB Path: ${preparedPdbPath}`);
+                            console.log(`[Protein Processing] PDBQT Path: ${preparedPdbqtPath}`);
+
                             // Update protein in database
                             await pool.execute(
                                 `UPDATE proteins 
                                  SET preparation_status = ?, 
                                      preparation_settings = ?,
-                                     prepared_pdbqt = ?,
+                                     prepared_pdb_path = ?,
+                                     prepared_pdbqt_path = ?,
+                                     preparation_status_details = ?,
                                      updated_at = NOW()
                                  WHERE id = ?`,
                                 [
-                                    message.status === 'success' ? 'completed' : 'failed',
+                                    'completed',
                                     JSON.stringify(preparation_settings),
-                                    message.prepared_pdbqt || null,  // Ensure null if undefined
+                                    preparedPdbPath,
+                                    preparedPdbqtPath,
+                                    JSON.stringify(statusDetails),
                                     protein.id
                                 ]
                             );
@@ -76,8 +92,19 @@ router.post('/process', async (req, res) => {
                         } catch (error) {
                             console.error(`[Protein Processing] Database update failed for protein ${protein.id}:`, error);
                             summary.failed++;
+                            // If DB update fails, update protein status to failed in the DB as a final fallback
+                            await pool.execute(
+                                `UPDATE proteins 
+                                 SET preparation_status = 'failed',
+                                     preparation_status_details = ?,
+                                     updated_at = NOW()
+                                 WHERE id = ?`,
+                                [JSON.stringify({ error: `DB update failed: ${error.message}` }), protein.id]
+                            );
                         }
                     } else {
+                        // Status is 'error' from Python script
+                        statusDetails = { errors: pythonErrors.length > 0 ? pythonErrors : [message.error] };
                         console.error(`[Protein Processing] Failed to process protein ${protein.id}:`, message.error);
                         summary.failed++;
                         
@@ -86,9 +113,9 @@ router.post('/process', async (req, res) => {
                             `UPDATE proteins 
                             SET preparation_status = 'failed',
                                 preparation_status_details = ?,
-                                updated_at = CURRENT_TIMESTAMP
+                                updated_at = NOW()
                             WHERE id = ?`,
-                            [JSON.stringify({ error: message.error }), protein.id]
+                            [JSON.stringify(statusDetails), protein.id]
                         );
                     }
                 });

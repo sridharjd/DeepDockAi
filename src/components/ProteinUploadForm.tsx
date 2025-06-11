@@ -1,4 +1,3 @@
-
 import React, { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -13,6 +12,7 @@ const ProteinUploadForm = () => {
   const [formData, setFormData] = useState({
     name: '',
     pdb_id: '',
+    uniprot_id: '',
     description: '',
   });
   const [file, setFile] = useState<File | null>(null);
@@ -39,6 +39,7 @@ const ProteinUploadForm = () => {
       await createProtein.mutateAsync({
         name: formData.name,
         pdb_id: formData.pdb_id || undefined,
+        uniprot_id: formData.uniprot_id || undefined,
         description: formData.description || undefined,
         file_path: fileData?.path,
         file_url: fileData?.url,
@@ -47,7 +48,7 @@ const ProteinUploadForm = () => {
       });
       
       // Reset form
-      setFormData({ name: '', pdb_id: '', description: '' });
+      setFormData({ name: '', pdb_id: '', uniprot_id: '', description: '' });
       setFile(null);
       
     } catch (error) {
@@ -82,6 +83,16 @@ const ProteinUploadForm = () => {
               value={formData.pdb_id}
               onChange={(e) => setFormData({ ...formData, pdb_id: e.target.value })}
               placeholder="e.g., 1HSG"
+            />
+          </div>
+          
+          <div>
+            <Label htmlFor="uniprot_id">UniProt ID (Optional)</Label>
+            <Input
+              id="uniprot_id"
+              value={formData.uniprot_id}
+              onChange={(e) => setFormData({ ...formData, uniprot_id: e.target.value })}
+              placeholder="e.g., P12345"
             />
           </div>
           

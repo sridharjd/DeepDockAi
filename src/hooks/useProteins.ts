@@ -7,6 +7,7 @@ export interface Protein {
   id: string;
   name: string;
   pdb_id?: string;
+  uniprot_id?: string;
   description?: string;
   sequence?: string;
   prepared_sequence?: string;
@@ -43,6 +44,7 @@ export interface Protein {
     size_z?: number;
   };
   selected?: boolean;
+  structure_source?: 'alphafold' | 'rcsb' | 'unknown';
   created_by: string;
   organization_id?: string;
   created_at: string;
