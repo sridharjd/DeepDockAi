@@ -31,7 +31,7 @@ module.exports = (io) => {
       );
 
       const [ligands] = await pool.execute(
-        `SELECT *, prepared_smiles, pdbqt FROM ligands WHERE id IN (${ligandPlaceholders}) AND created_by = ? AND preparation_status = 'completed'`,
+        `SELECT *, prepared_smiles, prepared_pdbqt_path FROM ligands WHERE id IN (${ligandPlaceholders}) AND created_by = ? AND preparation_status = 'completed'`,
         [...ligand_ids, req.user.id]
       );
 
@@ -93,7 +93,7 @@ module.exports = (io) => {
                 id: ligand.id,
                 name: ligand.name,
                 prepared_smiles: ligand.prepared_smiles,
-                pdbqt_content: ligand.pdbqt
+                prepared_pdbqt_path: ligand.prepared_pdbqt_path
               }]
             });
           }

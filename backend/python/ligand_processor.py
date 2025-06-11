@@ -16,10 +16,13 @@ import argparse
 import traceback
 import logging
 
+# Configure logging to output to stderr
+logging.basicConfig(level=logging.INFO, stream=sys.stderr, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
 def validate_smiles(smiles):
     """Validate SMILES string using RDKit"""
+    logger.info(f"[{validate_smiles.__name__}] Validating SMILES: {smiles}")
     try:
         mol = Chem.MolFromSmiles(smiles)
         return mol is not None
@@ -28,6 +31,7 @@ def validate_smiles(smiles):
 
 def calculate_properties(smiles):
     """Calculate molecular properties using RDKit"""
+    logger.info(f"[{calculate_properties.__name__}] Calculating properties for SMILES: {smiles}")
     try:
         mol = Chem.MolFromSmiles(smiles)
         if mol is None:
@@ -60,6 +64,7 @@ def calculate_properties(smiles):
 
 def generate_3d_conformer(smiles, output_file):
     """Generate 3D conformer using RDKit"""
+    logger.info(f"[{generate_3d_conformer.__name__}] Generating 3D conformer for SMILES: {smiles}")
     try:
         mol = Chem.MolFromSmiles(smiles)
         if mol is None:
@@ -81,91 +86,92 @@ def generate_3d_conformer(smiles, output_file):
     except Exception as e:
         raise Exception(f"3D conformer generation failed: {str(e)}")
 
-def check_openbabel():
+def check_openbabel(explicit_path=None):
     """Check if OpenBabel is available and return its path."""
     logger.info("Checking OpenBabel availability")
     
-    # Check conda environment first
-    conda_path = os.environ.get('CONDA_PREFIX')
-    if conda_path:
-        logger.info(f"Found conda environment at: {conda_path}")
-        # Use the exact path where OpenBabel is installed in conda
-        obabel_path = os.path.join(conda_path, 'Library', 'bin', 'obabel.exe')
-        logger.info(f"Checking OpenBabel at: {obabel_path}")
-        
-        if os.path.exists(obabel_path):
+    # Prioritize explicit path if provided
+    if explicit_path:
+        obabel_exe_path = os.path.join(explicit_path, 'obabel.exe')
+        logger.info(f"Checking explicit OpenBabel executable at: {obabel_exe_path}")
+        if os.path.exists(obabel_exe_path) and os.path.isfile(obabel_exe_path):
             try:
-                # Use -H option which shows help without requiring input files
-                result = subprocess.run([obabel_path, '-H'], 
+                logger.info(f"Executing check_openbabel command: {obabel_exe_path} -H")
+                # Run obabel.exe directly with its full path
+                result = subprocess.run(f'"{obabel_exe_path}" -H', 
                                      capture_output=True, 
                                      text=True, 
-                                     check=True)
-                logger.info(f"Found OpenBabel in conda environment: {obabel_path}")
-                # Extract version from help output
+                                     check=False, # Do not raise exception on non-zero exit code yet
+                                     shell=True) # Use shell=True for command string on Windows
+                
+                logger.info(f"Batch script stdout:\n{result.stdout}")
+                logger.info(f"Batch script stderr:\n{result.stderr}")
+                logger.info(f"Batch script exit code: {result.returncode}")
+
+                if result.returncode != 0:
+                    raise subprocess.CalledProcessError(result.returncode, f'"{obabel_exe_path}" -H', output=result.stdout, stderr=result.stderr)
+
+                logger.info(f"Found OpenBabel at explicit path: {obabel_exe_path}")
                 version_line = [line for line in result.stdout.split('\n') if 'Open Babel' in line][0]
                 logger.info(f"OpenBabel version: {version_line}")
-                return obabel_path
+                return obabel_exe_path
             except Exception as e:
-                logger.error(f"Error checking OpenBabel at {obabel_path}: {str(e)}")
-    
-    # If not found in conda, check other possible locations
-    possible_paths = [
-        'C:\\Program Files\\miniconda3\\envs\\openbabel_env\\Library\\bin\\obabel.exe',
-        'obabel'  # If it's in PATH
-    ]
-    
-    for path in possible_paths:
-        logger.info(f"Checking path: {path}")
-        try:
-            # Use -H option which shows help without requiring input files
-            result = subprocess.run([path, '-H'], 
+                logger.error(f"Error checking explicit OpenBabel path {obabel_exe_path}: {str(e)}")
+
+    # Fallback: Check system PATH directly for 'obabel'
+    logger.info("Checking OpenBabel in system PATH directly as fallback.")
+    try:
+        logger.info(f"Executing check_openbabel command: obabel -H")
+        # Run obabel directly from system PATH
+        result = subprocess.run(['obabel', '-H'], 
                                  capture_output=True, 
                                  text=True, 
-                                 check=True)
-            logger.info(f"Found OpenBabel at: {path}")
-            # Extract version from help output
-            version_line = [line for line in result.stdout.split('\n') if 'Open Babel' in line][0]
-            logger.info(f"OpenBabel version: {version_line}")
-            return path
-        except Exception as e:
-            logger.error(f"Error checking OpenBabel at {path}: {str(e)}")
-            continue
-    
-    raise Exception("OpenBabel not found. Please install OpenBabel and ensure it's in your PATH.")
+                                 check=False, # Do not raise exception on non-zero exit code yet
+                                 shell=True) # Use shell=True for system PATH on Windows as well
 
-def prepare_with_openbabel(input_file, output_file, settings):
+        logger.info(f"Batch script stdout:\n{result.stdout}")
+        logger.info(f"Batch script stderr:\n{result.stderr}")
+        logger.info(f"Batch script exit code: {result.returncode}")
+
+        if result.returncode != 0:
+            raise subprocess.CalledProcessError(result.returncode, 'obabel -H', output=result.stdout, stderr=result.stderr)
+
+        logger.info("Found OpenBabel in system PATH: obabel")
+        version_line = [line for line in result.stdout.split('\n') if 'Open Babel' in line][0]
+        logger.info(f"OpenBabel version: {version_line}")
+        return 'obabel'
+    except Exception as e:
+        logger.error(f"Error checking OpenBabel in system PATH: {str(e)}")
+
+    raise Exception("OpenBabel not found. Please install OpenBabel and ensure it's in your PATH or provide the correct explicit path.")
+
+def prepare_with_openbabel(obabel_executable_path, input_file, output_file, settings):
     """Prepare ligand using OpenBabel"""
+    logger.info(f"[{prepare_with_openbabel.__name__}] Preparing with OpenBabel. Input: {input_file}, Output: {output_file}")
     try:
-        obabel_path = check_openbabel()
-        if not obabel_path:
-            raise Exception("OpenBabel is not installed or not in PATH. Please install OpenBabel and ensure it's in your system PATH.")
-            
-        # Build OpenBabel command
-        cmd = [obabel_path, input_file, '-O', output_file]
+        # Build OpenBabel command arguments
+        cmd_args = [input_file, '-O', output_file]
         
         if settings.get('remove_water', False):
-            cmd.extend(['--delete', 'water'])
+            cmd_args.extend(['--delete', 'water'])
         
         if settings.get('add_hydrogens', False):
-            cmd.append('-h')
+            cmd_args.append('-h')
         
         if settings.get('assign_charges', False):
-            cmd.extend(['--partialcharge', 'gasteiger'])
+            cmd_args.extend(['--partialcharge', 'gasteiger'])
             if settings.get('ph'):
-                cmd.extend(['-p', str(settings['ph'])])
+                cmd_args.extend(['-p', str(settings['ph'])])
         
         if settings.get('optimize_geometry', False):
-            cmd.extend(['--gen3d', '--ff', 'MMFF94'])
+            cmd_args.extend(['--gen3d', '--ff', 'MMFF94'])
         
-        # Set output format
-        output_format = settings.get('output_format', 'pdbqt').lower()
-        if output_format == 'pdbqt':
-            cmd.append('-f')
+        # Construct the full command string, quoting the executable path if it contains spaces
+        command_str = f'"{obabel_executable_path}"' + ' ' + ' '.join(cmd_args)
+        print(f"Executing OpenBabel command: {command_str}", file=sys.stderr)
         
-        print(f"Executing OpenBabel command: {' '.join(cmd)}", file=sys.stderr)
-        
-        # Execute command
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        # Execute command using shell=True for Windows compatibility
+        result = subprocess.run(command_str, capture_output=True, text=True, timeout=120, shell=True)
         
         if result.returncode != 0:
             print(f"OpenBabel stderr: {result.stderr}", file=sys.stderr)
@@ -175,25 +181,19 @@ def prepare_with_openbabel(input_file, output_file, settings):
         if not os.path.exists(output_file):
             raise Exception("OpenBabel did not create output file")
             
-        with open(output_file, 'r') as f:
-            pdbqt_content = f.read()
-            
-        if not pdbqt_content:
-            raise Exception("OpenBabel produced empty output")
-        
-        # Convert PDBQT back to SMILES to get the prepared SMILES
+        # Convert output PDBQT back to SMILES to get the prepared SMILES
         temp_smiles_file = output_file + '.smi'
-        smiles_cmd = [obabel_path, output_file, '-O', temp_smiles_file, '-osmi']
-        smiles_result = subprocess.run(smiles_cmd, capture_output=True, text=True, timeout=30)
+        smiles_command_str = f'"{obabel_executable_path}" {output_file} -O {temp_smiles_file} -osmi'
+        smiles_result = subprocess.run(smiles_command_str, capture_output=True, text=True, timeout=30, shell=True)
         
         prepared_smiles = None
-        if smiles_result.returncode == 0 and os.path.exists(temp_smiles_file):
+        if os.path.exists(temp_smiles_file):
             with open(temp_smiles_file, 'r') as f:
                 prepared_smiles = f.read().strip()
             os.remove(temp_smiles_file)
-        
+
         return {
-            'pdbqt_content': pdbqt_content,
+            'prepared_file_path': output_file, # Return the path to the saved file
             'warnings': result.stderr if 'Warning' in result.stderr else '',
             'stdout': result.stdout,
             'prepared_smiles': prepared_smiles
@@ -204,8 +204,9 @@ def prepare_with_openbabel(input_file, output_file, settings):
     except Exception as e:
         raise Exception(f"OpenBabel preparation failed: {str(e)}")
 
-def process_ligand(ligand_data, preparation_settings):
+def process_ligand(ligand_data, preparation_settings, openbabel_path=None):
     """Main function to process a ligand"""
+    logger.info(f"[{process_ligand.__name__}] Starting processing for ligand ID: {ligand_data.get('id')}")
     try:
         smiles = ligand_data.get('smiles_string')
         ligand_id = ligand_data.get('id')
@@ -234,9 +235,19 @@ def process_ligand(ligand_data, preparation_settings):
             }
 
         # Check if OpenBabel is available if not just calculating properties
+        obabel_executable_path = None
         if not preparation_settings.get('calculate_properties', False) or \
            not preparation_settings.get('calculate_properties_only', False):
-            if not check_openbabel():
+            try:
+                obabel_executable_path = check_openbabel(explicit_path=openbabel_path)
+            except Exception as e:
+                return {
+                    'status': 'error',
+                    'error': str(e),
+                    'properties': properties,
+                    'prepared_smiles': smiles
+                }
+            if not obabel_executable_path:
                 return {
                     'status': 'error',
                     'error': 'OpenBabel is not installed or not in PATH. Please install OpenBabel and ensure it\'s in your system PATH.',
@@ -244,15 +255,34 @@ def process_ligand(ligand_data, preparation_settings):
                     'prepared_smiles': smiles
                 }
 
-        # Create temporary files if not just calculating properties
-        temp_dir = None
-        sdf_file = None
-        output_file = None
-        if not preparation_settings.get('calculate_properties', False) or \
-           not preparation_settings.get('calculate_properties_only', False):
-            temp_dir = tempfile.mkdtemp()
-            sdf_file = os.path.join(temp_dir, f'{ligand_id}_input.sdf')
-            output_file = os.path.join(temp_dir, f'{ligand_id}_prepared.pdbqt')
+        # Define persistent output directory for prepared ligands
+        # This should be relative to the backend directory, or an absolute path if preferred.
+        # Let's assume it's relative to the current working directory of the script.
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        backend_dir = os.path.join(script_dir, '..') # Navigate up to 'backend'
+        prepared_ligand_root_dir = os.path.join(backend_dir, 'prepared_ligand')
+
+        # Create a unique directory for each ligand's prepared files
+        ligand_base_output_dir = os.path.join(prepared_ligand_root_dir, ligand_id)
+        
+        # Create specific subdirectories for PDB and PDBQT within the ligand's directory
+        pdb_output_dir = os.path.join(ligand_base_output_dir, 'pdb')
+        pdbqt_output_dir = os.path.join(ligand_base_output_dir, 'pdbqt')
+
+        os.makedirs(pdb_output_dir, exist_ok=True)
+        os.makedirs(pdbqt_output_dir, exist_ok=True)
+        logger.info(f"[{process_ligand.__name__}] Created ligand output directories: PDB: {pdb_output_dir}, PDBQT: {pdbqt_output_dir}")
+
+        # Define input file path within the PDB subdirectory
+        sdf_file = os.path.join(pdb_output_dir, f'{ligand_id}_input.sdf')
+        
+        # Get desired output formats, default to PDBQT if not specified or empty
+        output_formats = preparation_settings.get('output_formats', ['PDBQT'])
+        if not isinstance(output_formats, list) or not output_formats:
+            output_formats = ['PDBQT'] # Ensure it's a list and not empty
+
+        prepared_file_paths = {}
+        prepared_smiles_result = smiles # Initialize with original SMILES
 
         try:
             # Generate 3D structure only if generate_conformers is true and not just calculating properties
@@ -260,56 +290,66 @@ def process_ligand(ligand_data, preparation_settings):
                (not preparation_settings.get('calculate_properties', False) or not preparation_settings.get('calculate_properties_only', False)):
                 generate_3d_conformer(smiles, sdf_file)
             elif not preparation_settings.get('calculate_properties', False) or not preparation_settings.get('calculate_properties_only', False):
-                 # Create a dummy input file if no conformers are generated, 
+                 # Create a dummy input file if no conformers are generated,
                  # as OpenBabel still needs an input file.
                 with open(sdf_file, 'w') as f:
-                    f.write("// No conformers generated\n") # Write a placeholder
+                    f.write("") # Write an empty file instead of a comment line to avoid issues
 
-            # Prepare with OpenBabel if not just calculating properties
-            prep_result = None
+            # Prepare with OpenBabel for each desired format
             if not preparation_settings.get('calculate_properties', False) or \
                not preparation_settings.get('calculate_properties_only', False):
-                # Pass a copy of settings, potentially modifying for OpenBabel specifics
-                openbabel_settings = preparation_settings.copy()
+                
+                for fmt in output_formats:
+                    if fmt.lower() == 'pdbqt':
+                        output_file_current_format = os.path.join(pdbqt_output_dir, f'{ligand_id}_prepared.{fmt.lower()}')
+                    elif fmt.lower() == 'pdb':
+                        output_file_current_format = os.path.join(pdb_output_dir, f'{ligand_id}_prepared.{fmt.lower()}')
+                    else:
+                        # Fallback for other formats, or if a new format is added that isn't pdb/pdbqt specifically
+                        output_file_current_format = os.path.join(ligand_base_output_dir, f'{ligand_id}_prepared.{fmt.lower()}')
 
-                # OpenBabel handles --gen3d differently, so we might need to adjust
-                # based on whether generate_conformers was true.
-                # However, since generate_3d_conformer already produced an SDF,
-                # we pass that SDF to OpenBabel. We should remove --gen3d from 
-                # openbabel_settings if generate_conformers was handled before.
-                # But given the current OpenBabel command structure which *can* take
-                # an SDF and output PDBQT, let's keep the --gen3d flag conditional
-                # in prepare_with_openbabel based on the original setting.
-                # The generate_3d_conformer step primarily ensures an initial 3D structure exists in SDF.
+                    openbabel_settings = preparation_settings.copy()
+                    openbabel_settings['output_format'] = fmt.lower() # Pass the specific format to OpenBabel
 
-                prep_result = prepare_with_openbabel(sdf_file, output_file, openbabel_settings)
-
+                    logger.info(f"[{process_ligand.__name__}] Preparing {ligand_id} in {fmt} format.")
+                    prep_result = prepare_with_openbabel(obabel_executable_path, sdf_file, output_file_current_format, openbabel_settings)
+                    
+                    if prep_result and prep_result.get('prepared_file_path'):
+                        prepared_file_paths[fmt.lower()] = prep_result['prepared_file_path']
+                        # Update prepared_smiles if it comes from this conversion (e.g., from PDBQT)
+                        if prep_result.get('prepared_smiles'):
+                            prepared_smiles_result = prep_result['prepared_smiles']
+                    else:
+                        logger.warning(f"[{process_ligand.__name__}] Failed to generate {fmt} for {ligand_id}")
 
             # Return results
             result = {
                 'status': 'success',
                 'properties': properties, # Include properties regardless if calculated
                 'warnings': '',
-                'pdbqt_content': None,
-                'prepared_smiles': smiles  # Default to original SMILES
+                'prepared_file_paths': prepared_file_paths, # Return all prepared file paths
+                'prepared_smiles': prepared_smiles_result # Use the last prepared SMILES
             }
-            if prep_result:
-                result['pdbqt_content'] = prep_result['pdbqt_content']
-                result['warnings'] = prep_result.get('warnings', '')
-                # Use the prepared SMILES from OpenBabel if available
-                if prep_result.get('prepared_smiles'):
-                    result['prepared_smiles'] = prep_result['prepared_smiles']
+
+            # Consolidate warnings if any occurred during OpenBabel calls
+            # (Currently, prepare_with_openbabel returns warnings, but we need to accumulate them if multiple calls occur)
+            # For now, we'll just take the last one or accumulate if necessary in a future iteration.
 
             return result
 
 
         finally:
-            # Clean up temporary files
-            if temp_dir and os.path.exists(temp_dir):
-                import shutil
-                shutil.rmtree(temp_dir)
+            # Clean up temporary input file if it was created and is no longer needed
+            # The output file is now persistently stored.
+            if os.path.exists(sdf_file):
+                os.remove(sdf_file)
 
     except Exception as e:
+        # Clean up the created ligand_output_dir on error if it was created
+        if 'ligand_output_dir' in locals() and os.path.exists(ligand_base_output_dir):
+            import shutil
+            shutil.rmtree(ligand_base_output_dir)
+
         return {
             'status': 'error',
             'error': str(e),
@@ -319,9 +359,11 @@ def process_ligand(ligand_data, preparation_settings):
 
 def main():
     """Main entry point for command line usage"""
+    print("Python ligand_processor.py started.", file=sys.stderr, flush=True)
     parser = argparse.ArgumentParser(description='Process ligands with RDKit and OpenBabel')
     parser.add_argument('--ligand', type=str, help='Ligand data as JSON string')
     parser.add_argument('--settings', type=str, help='Preparation settings as JSON string')
+    parser.add_argument('--openbabel-path', type=str, help='Explicit path to OpenBabel executable (e.g., obabel.exe)', default=None)
     parser.add_argument('--test-rdkit', action='store_true', help='Test RDKit initialization')
     
     args = parser.parse_args()
@@ -350,7 +392,7 @@ def main():
     try:
         ligand_data = json.loads(args.ligand)
         settings = json.loads(args.settings)
-        result = process_ligand(ligand_data, settings)
+        result = process_ligand(ligand_data, settings, args.openbabel_path)
         print(json.dumps(result))
     except json.JSONDecodeError as e:
         print(json.dumps({

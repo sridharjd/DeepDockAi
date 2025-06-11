@@ -231,8 +231,8 @@ def process_protein(protein_data: Dict[str, Any], settings: Dict[str, Any]) -> D
         logger.info(f"Processing protein {protein_id}: PDB={pdb_id}, UniProt={uniprot_id}")
         
         # Create output directories
-        pdb_dir = os.path.join('prepared_structures', protein_id, 'pdb')
-        pdbqt_dir = os.path.join('prepared_structures', protein_id, 'pdbqt')
+        pdb_dir = os.path.join('prepared_protein', protein_id, 'pdb')
+        pdbqt_dir = os.path.join('prepared_protein', protein_id, 'pdbqt')
         os.makedirs(pdb_dir, exist_ok=True)
         os.makedirs(pdbqt_dir, exist_ok=True)
         

@@ -41,7 +41,7 @@ const LigandWorkflow = () => {
     assign_charges: true,
     ph: 7.4,
     max_conformers: 10,
-    output_format: 'PDBQT',
+    output_formats: ['PDBQT'],
   });
 
   const handleCreateLigand = useCallback(async () => {
@@ -556,6 +556,43 @@ const LigandWorkflow = () => {
                       max_conformers: parseInt(e.target.value) || 10 
                     }))}
                   />
+                </div>
+              </div>
+              <div>
+                <Label>Output Format(s)</Label>
+                <div className="flex items-center space-x-2">
+                  <Checkbox
+                    id="output-pdbqt"
+                    checked={preparationSettings.output_formats.includes('PDBQT')}
+                    onCheckedChange={(checked) => {
+                      setPreparationSettings(prev => {
+                        const currentFormats = prev.output_formats || [];
+                        if (checked) {
+                          return { ...prev, output_formats: [...currentFormats, 'PDBQT'] };
+                        } else {
+                          return { ...prev, output_formats: currentFormats.filter(f => f !== 'PDBQT') };
+                        }
+                      });
+                    }}
+                  />
+                  <Label htmlFor="output-pdbqt">PDBQT</Label>
+                </div>
+                <div className="flex items-center space-x-2 mt-2">
+                  <Checkbox
+                    id="output-pdb"
+                    checked={preparationSettings.output_formats.includes('PDB')}
+                    onCheckedChange={(checked) => {
+                      setPreparationSettings(prev => {
+                        const currentFormats = prev.output_formats || [];
+                        if (checked) {
+                          return { ...prev, output_formats: [...currentFormats, 'PDB'] };
+                        } else {
+                          return { ...prev, output_formats: currentFormats.filter(f => f !== 'PDB') };
+                        }
+                      });
+                    }}
+                  />
+                  <Label htmlFor="output-pdb">PDB</Label>
                 </div>
               </div>
               <Button 

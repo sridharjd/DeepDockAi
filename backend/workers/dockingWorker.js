@@ -1,11 +1,9 @@
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
-const { spawn } = require('child_process');
-const fs = require('fs').promises;
+const { execSync } = require('child_process');
 const path = require('path');
+const fs = require('fs');
 const os = require('os');
-const { exec } = require('child_process');
-const util = require('util');
-const execPromise = util.promisify(exec);
+const { v4: uuidv4 } = require('uuid');
 
 if (isMainThread) {
   throw new Error('This file should only be run as a Worker thread');
@@ -21,196 +19,117 @@ function logProgress(step, progress, message) {
   });
 }
 
-async function runCommand(command, args, input = null) {
-  return new Promise((resolve, reject) => {
-    console.log(`Running command: ${command} ${args.join(' ')}`);
-    const process = spawn(command, args);
-    
-    let stdout = '';
-    let stderr = '';
-    
-    if (input) {
-      console.log('Writing input to stdin:', input);
-      process.stdin.write(input);
-      process.stdin.end();
-    }
-    
-    process.stdout.on('data', (data) => {
-      const output = data.toString();
-      console.log(`stdout: ${output}`);
-      stdout += output;
-    });
-    
-    process.stderr.on('data', (data) => {
-      const output = data.toString();
-      console.error(`stderr: ${output}`);
-      stderr += output;
-    });
-    
-    process.on('close', (code) => {
-      console.log(`Command exited with code ${code}`);
-      if (code === 0) {
-        resolve(stdout);
-      } else {
-        reject(new Error(`Command failed with code ${code}: ${stderr}`));
-      }
-    });
-    
-    process.on('error', (error) => {
-      console.error('Command error:', error);
-      reject(error);
-    });
-  });
-}
-
 async function runDocking(jobId, combinations, docking_settings) {
   try {
-    // Create temp directory for this job
-    const tempDir = path.join(process.cwd(), 'temp', jobId);
-    await fs.mkdir(tempDir, { recursive: true });
+    const resultsDir = path.join(process.cwd(), 'docking_results', jobId);
+    fs.mkdirSync(resultsDir, { recursive: true });
 
-    // Process each combination
     for (const combination of combinations) {
-      const { protein, ligands } = combination;
-      const combinationId = combination.id; // Use the actual combination ID from the database
+      const { id: combinationId, protein, ligands } = combination;
+      const ligand = ligands[0]; // Assuming one ligand per combination for now
 
-      try {
-        // Create combination directory
-        const combinationDir = path.join(tempDir, combinationId);
-        await fs.mkdir(combinationDir, { recursive: true });
+      const proteinPdbqtPath = protein.prepared_pdbqt_path;
+      const ligandPdbqtPath = ligand.prepared_pdbqt_path;
 
-        // Write protein file
-        const proteinFile = path.join(combinationDir, 'protein.pdbqt');
-        const proteinPdbqtContent = await fs.readFile(protein.prepared_pdbqt_path, 'utf8');
-        await fs.writeFile(proteinFile, proteinPdbqtContent);
-        console.log(`Wrote protein file: ${proteinFile}`);
+      if (!proteinPdbqtPath || !fs.existsSync(proteinPdbqtPath)) {
+        throw new Error(`Protein PDBQT file not found for combination ${combinationId}: ${proteinPdbqtPath}`);
+      }
+      if (!ligandPdbqtPath || !fs.existsSync(ligandPdbqtPath)) {
+        throw new Error(`Ligand PDBQT file not found for combination ${combinationId}: ${ligandPdbqtPath}`);
+      }
 
-        // Process each ligand
-        for (const ligand of ligands) {
-          // Write ligand file
-          const ligandFile = path.join(combinationDir, `${ligand.id}.pdbqt`);
-          await fs.writeFile(ligandFile, ligand.pdbqt_content);
-          console.log(`Wrote ligand file: ${ligandFile}`);
+      // Read the content from the files
+      const proteinPdbqtContent = fs.readFileSync(proteinPdbqtPath, 'utf8');
+      const ligandPdbqtContent = fs.readFileSync(ligandPdbqtPath, 'utf8');
 
-          // Prepare Vina configuration
-          const configFile = path.join(combinationDir, 'config.txt');
-          const outputFile = path.join(combinationDir, `${ligand.id}_out.pdbqt`);
-          const config = {
-            receptor: proteinFile,
-            ligand: ligandFile,
-            out: outputFile,
-            center_x: protein.grid_settings?.center_x || 0,
-            center_y: protein.grid_settings?.center_y || 0,
-            center_z: protein.grid_settings?.center_z || 0,
-            size_x: protein.grid_settings?.size_x || 20,
-            size_y: protein.grid_settings?.size_y || 20,
-            size_z: protein.grid_settings?.size_z || 20,
-            exhaustiveness: docking_settings?.exhaustiveness || 8,
-            num_modes: docking_settings?.num_modes || 9,
-            energy_range: docking_settings?.energy_range || 3
-          };
+      // Create a temporary directory for the current docking run
+      const tempDockDir = fs.mkdtempSync(path.join(os.tmpdir(), `docking-job-${combinationId}-`));
+      const proteinInputPath = path.join(tempDockDir, `protein_${protein.id}.pdbqt`);
+      const ligandInputPath = path.join(tempDockDir, `ligand_${ligand.id}.pdbqt`);
+      const logFilePath = path.join(tempDockDir, `docking_log_${combinationId}.txt`);
+      const outputFilePath = path.join(resultsDir, `docked_complex_${combinationId}.pdbqt`);
 
-          await fs.writeFile(configFile, Object.entries(config)
-            .map(([key, value]) => `${key} = ${value}`)
-            .join('\n'));
+      // Write protein and ligand PDBQT content to temporary files
+      fs.writeFileSync(proteinInputPath, proteinPdbqtContent);
+      fs.writeFileSync(ligandInputPath, ligandPdbqtContent);
 
-          // Run Vina
-          parentPort.postMessage({
-            type: 'progress',
-            combinationId,
-            progress: 0,
-            step: 'docking',
-            message: `Starting docking for ${protein.name} vs ${ligand.name}`
-          });
+      // Define autodock_vina command. Assuming vina is in PATH or accessible.
+      let vinaCommand = `vina \
+        --receptor ${proteinInputPath} \
+        --ligand ${ligandInputPath} \
+        --out ${outputFilePath} \
+        --log ${logFilePath}`;
 
-          const { stdout, stderr } = await execPromise(
-            `vina --config ${configFile}`,
-            { maxBuffer: 1024 * 1024 * 10 }
-          );
+      // Add docking settings from workerData
+      if (docking_settings.center_x) vinaCommand += ` --center_x ${docking_settings.center_x}`;
+      if (docking_settings.center_y) vinaCommand += ` --center_y ${docking_settings.center_y}`;
+      if (docking_settings.center_z) vinaCommand += ` --center_z ${docking_settings.center_z}`;
+      if (docking_settings.size_x) vinaCommand += ` --size_x ${docking_settings.size_x}`;
+      if (docking_settings.size_y) vinaCommand += ` --size_y ${docking_settings.size_y}`;
+      if (docking_settings.size_z) vinaCommand += ` --size_z ${docking_settings.size_z}`;
+      if (docking_settings.exhaustiveness) vinaCommand += ` --exhaustiveness ${docking_settings.exhaustiveness}`;
+      if (docking_settings.num_modes) vinaCommand += ` --num_modes ${docking_settings.num_modes}`;
+      if (docking_settings.energy_range) vinaCommand += ` --energy_range ${docking_settings.energy_range}`;
 
-          // Read the output file
-          const outputContent = await fs.readFile(outputFile, 'utf8');
-          const poses = [];
-          const models = outputContent.split('MODEL');
-          
-          for (let i = 1; i < models.length; i++) {
-            const model = models[i];
-            const lines = model.split('\n');
-            
-            // Extract REMARK line with binding affinity
-            const remarkLine = lines.find(line => line.startsWith('REMARK VINA RESULT:'));
-            if (remarkLine) {
-              const parts = remarkLine.trim().split(/\s+/);
-              if (parts.length >= 4) {
-                // Parse binding affinity and normalize if needed
-                let bindingAffinity = parseFloat(parts[3]);
-                
-                // Check if the value is unusually high (indicating a different scale)
-                if (bindingAffinity > 10) {
-                  // Convert from kcal/mol to pKi (typical range -10 to 10)
-                  bindingAffinity = -Math.log10(Math.exp(bindingAffinity / (1.987204258e-3 * 298.15)));
-                }
+      // Report initial progress for this combination
+      parentPort.postMessage({
+        type: 'progress',
+        combinationId,
+        progress: 0,
+        step: 'starting',
+        message: `Starting docking for ${protein.name} and ${ligand.name}`,
+      });
 
-                const pose = {
-                  rank: i,
-                  binding_affinity: bindingAffinity,
-                  rmsd_lower: parts[4] ? parseFloat(parts[4]) : null,
-                  rmsd_upper: parts[5] ? parseFloat(parts[5]) : null,
-                  interactions: [],
-                  pose_file_path: path.join(combinationDir, `${ligand.id}_pose_${i}.pdbqt`),
-                  protein_id: protein.id,
-                  ligand_id: ligand.id
-                };
+      // Execute the Vina command
+      const { stdout, stderr } = execSync(vinaCommand, { encoding: 'utf-8', cwd: tempDockDir });
 
-                // Extract interactions
-                const interactionLines = lines.filter(line => line.startsWith('REMARK INTERACTION:'));
-                pose.interactions = interactionLines.map(line => line.split(':')[1].trim());
+      // Parse Vina log file to extract binding affinity and poses
+      const logContent = fs.readFileSync(logFilePath, 'utf8');
+      const bindingAffinityMatch = logContent.match(/\n-?\d+\.\d+\s+-?\d+\.\d+\s+-?\d+\.\d+/);
+      const bindingAffinity = bindingAffinityMatch ? parseFloat(bindingAffinityMatch[0].trim().split(/\s+/)[0]) : null;
 
-                // Save pose file
-                await fs.writeFile(pose.pose_file_path, model);
-                poses.push(pose);
-              }
-            }
-          }
-
-          // Sort poses by binding affinity (lower is better)
-          poses.sort((a, b) => a.binding_affinity - b.binding_affinity);
-
-          // Report success
-          parentPort.postMessage({
-            type: 'progress',
-            combinationId,
-            progress: 100,
-            step: 'completed',
-            message: `Completed docking for ${protein.name} vs ${ligand.name}`
-          });
-
-          parentPort.postMessage({
-            status: 'success',
-            combinationId,
-            binding_affinity: poses[0]?.binding_affinity,
-            poses
+      // Simple parsing for poses (this part might need more robust parsing based on actual Vina output)
+      const poses = [];
+      const poseMatches = logContent.matchAll(/\n(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)/g);
+      let poseRank = 1;
+      for (const match of poseMatches) {
+        if (poseRank > 1) { // Skip the first match which is the best affinity
+          poses.push({
+            rank: poseRank -1,
+            binding_affinity: parseFloat(match[1]),
+            rmsd: parseFloat(match[2]),
+            ligand_efficiency: parseFloat(match[3]),
+            pose_file_path: outputFilePath, // Assuming the output file contains all poses
+            protein_id: protein.id,
+            ligand_id: ligand.id,
           });
         }
-      } catch (error) {
-        console.error(`Error processing combination ${combinationId}:`, error);
-        parentPort.postMessage({
-          status: 'error',
-          combinationId,
-          error: error.message
-        });
+        poseRank++;
       }
+
+      // Report completion for this combination
+      parentPort.postMessage({
+        type: 'progress',
+        combinationId,
+        progress: 100,
+        step: 'completed',
+        message: `Docking completed for ${protein.name} and ${ligand.name}`,
+        binding_affinity: bindingAffinity, // Pass binding affinity for individual combination update
+        poses: poses,
+      });
+
+      // Clean up temporary files and directory
+      fs.unlinkSync(proteinInputPath);
+      fs.unlinkSync(ligandInputPath);
+      fs.unlinkSync(logFilePath);
+      fs.rmdirSync(tempDockDir, { recursive: true });
     }
 
-    // Clean up temp directory
-    await fs.rm(tempDir, { recursive: true, force: true });
+    parentPort.postMessage({ status: 'success', message: 'All docking combinations processed.' });
 
   } catch (error) {
-    console.error('Docking worker error:', error);
-    parentPort.postMessage({
-      status: 'error',
-      error: error.message
-    });
+    console.error('[dockingWorker] Error during docking:', error.message);
+    parentPort.postMessage({ status: 'error', error: error.message });
   }
 }
 

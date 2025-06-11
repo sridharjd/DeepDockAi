@@ -5,8 +5,9 @@ const authenticateToken = require('../middleware/auth');
 const path = require('path');
 const { spawn } = require('child_process');
 const { Worker } = require('worker_threads');
+const { pool } = require('../config/database'); // Fix database import path
 
-module.exports = (io) => {
+module.exports = (io, openBabelPath) => {
   const router = express.Router();
   
   const dbConfig = {
@@ -250,167 +251,137 @@ module.exports = (io) => {
     console.log('[Ligand Processing] Request body:', JSON.stringify(req.body, null, 2));
     
     const { ligand_ids, preparation_settings } = req.body;
-    
+
     if (!ligand_ids || !Array.isArray(ligand_ids) || ligand_ids.length === 0) {
-        console.error('[Ligand Processing] Invalid ligand_ids:', ligand_ids);
-        return res.status(400).json({ error: 'Invalid ligand_ids' });
+      console.error('[Ligand Processing] Invalid ligand_ids:', ligand_ids);
+      return res.status(400).json({ error: 'Invalid ligand_ids' });
     }
 
-    let pool;
+    const connection = await pool.getConnection();
     try {
-      pool = mysql.createPool(dbConfig);
-      
       console.log('[Ligand Processing] Fetching ligands from database:', ligand_ids);
-      const [ligands] = await pool.execute(
-          `SELECT * FROM ligands WHERE id IN (${ligand_ids.map(() => '?').join(',')}) AND created_by = ?`,
-          [...ligand_ids, req.user.id]
+      const [ligands] = await connection.query(
+        `SELECT * FROM ligands WHERE id IN (${ligand_ids.map(() => '?').join(',')}) AND created_by = ?`,
+        [...ligand_ids, req.user.id]
       );
       console.log('[Ligand Processing] Found ligands:', ligands.length);
 
       if (ligands.length === 0) {
-          console.error('[Ligand Processing] No ligands found for IDs:', ligand_ids);
-          await pool.end();
-          return res.status(404).json({ error: 'No ligands found' });
+        console.error('[Ligand Processing] No ligands found for IDs:', ligand_ids);
+        return res.status(404).json({ error: 'No ligands found' });
       }
-      
+
       const summary = { total: ligands.length, successful: 0, failed: 0 };
 
       for (const ligand of ligands) {
-          console.log(`[Ligand Processing] Processing ligand ${ligand.id}: ${ligand.name}`);
-          console.log('[Ligand Processing] Ligand data:', JSON.stringify(ligand, null, 2));
-          console.log('[Ligand Processing] Preparation settings:', JSON.stringify(preparation_settings, null, 2));
+        console.log(`[Ligand Processing] Processing ligand ${ligand.id}: ${ligand.name}`);
+        try {
+          // Update ligand status to processing
+          await connection.query(
+            'UPDATE ligands SET status = ?, updated_at = NOW() WHERE id = ?',
+            ['processing', ligand.id]
+          );
 
-          try {
-              // Update ligand status to processing
-              await pool.execute(
-                  `UPDATE ligands 
-                   SET preparation_status = 'processing',
-                       updated_at = NOW()
-                   WHERE id = ?`,
-                  [ligand.id]
+          // Ensure output format is lowercase
+          const outputFormat = (preparation_settings?.output_format || 'pdbqt').toLowerCase();
+
+          const worker = new Worker(path.join(__dirname, '../workers/pythonLigandWorker.js'), {
+            workerData: {
+              ligand: ligand,
+              preparation_settings: {
+                ...preparation_settings,
+                output_format: outputFormat
+              },
+              openBabelPath: openBabelPath,
+              pythonPath: process.env.PYTHON_PATH
+            }
+          });
+
+          worker.on('message', async (result) => {
+            if (result.status === 'success') {
+              // Check if properties are returned separately (if only properties were requested)
+              const preparedSmiles = result.prepared_smiles || ligand.smiles_string;
+              const preparedLigandPath = result.prepared_pdbqt_path; // Expecting path from Python script
+
+              // Update properties only if they were calculated and returned
+              const propertiesToUpdate = {};
+              if (result.properties) {
+                Object.assign(propertiesToUpdate, result.properties);
+              }
+
+              await connection.query(
+                'UPDATE ligands SET status = ?, prepared_smiles = ?, prepared_pdbqt_path = ?, molecular_formula = ?, molecular_weight = ?, logp = ?, hbd = ?, hba = ?, rotatable_bonds = ?, tpsa = ?, lipinski_compliant = ?, preparation_status = ?, prepared_pdb_path = ?, prepared_pdbqt_path = ?, preparation_status_details = NULL, updated_at = NOW() WHERE id = ?',
+                [
+                  'completed',
+                  preparedSmiles,
+                  result.prepared_file_paths.pdbqt || null,
+                  propertiesToUpdate.molecular_formula || null,
+                  propertiesToUpdate.molecular_weight || null,
+                  propertiesToUpdate.logP || null,
+                  propertiesToUpdate.hbd || null,
+                  propertiesToUpdate.hba || null,
+                  propertiesToUpdate.rotatable_bonds || null,
+                  propertiesToUpdate.tpsa || null,
+                  propertiesToUpdate.lipinski_compliant || false,
+                  'completed',
+                  result.prepared_file_paths.pdb || null,
+                  result.prepared_file_paths.pdbqt || null,
+                  ligand.id
+                ]
               );
-
-              // Create worker to run OpenBabel conversion
-              console.log(`[Ligand Processing] Creating worker for ligand: ${ligand.id}`);
-              const worker = new Worker(path.join(__dirname, '../workers/obabelWorker.js'), {
-                  workerData: {
-                      ligandSmiles: ligand.smiles_string,
-                      outputFormat: preparation_settings.output_format || 'pdbqt'
-                  }
+              summary.successful++;
+              io.emit('ligand_processed', { 
+                ligandId: ligand.id, 
+                status: 'completed', 
+                properties: propertiesToUpdate, 
+                prepared_pdb_path: result.prepared_file_paths.pdb || null,
+                prepared_pdbqt_path: result.prepared_file_paths.pdbqt || null
               });
-
-              // Handle worker messages
-              worker.on('message', async (message) => {
-                  console.log(`[Ligand Processing] Worker message for ligand ${ligand.id}:`, message);
-                  
-                  if (message.status === 'success') {
-                      try {
-                          // Update ligand in database with prepared content
-                          await pool.execute(
-                              `UPDATE ligands 
-                               SET preparation_status = ?,
-                                   pdbqt = ?,
-                                   prepared_smiles = ?,
-                                   updated_at = NOW()
-                               WHERE id = ?`,
-                              [
-                                  'completed',
-                                  message.pdbqtContent || null, // PDBQT content from worker
-                                  message.preparedSmiles || null, // Prepared SMILES from worker (if any)
-                                  ligand.id
-                              ]
-                          );
-                          
-                          console.log(`[Ligand Processing] Successfully processed ligand ${ligand.id}`);
-                          summary.successful++;
-                          // Emit socket event if needed
-                          io.emit('ligand_processed', { ligandId: ligand.id, status: 'completed' });
-
-                      } catch (error) {
-                          console.error(`[Ligand Processing] Database update failed for ligand ${ligand.id}:`, error);
-                          summary.failed++;
-                          // Update ligand status to failed if DB update fails
-                          await pool.execute(
-                              `UPDATE ligands 
-                               SET preparation_status = 'failed',
-                                   preparation_status_details = ?,
-                                   updated_at = NOW()
-                               WHERE id = ?`,
-                              [JSON.stringify({ error: `DB update failed: ${error.message}` }), ligand.id]
-                          );
-                      }
-                  } else {
-                      // Status is 'error' from worker
-                      console.error(`[Ligand Processing] Failed to process ligand ${ligand.id}:`, message.error);
-                      summary.failed++;
-                      
-                      // Update ligand status to failed
-                      await pool.execute(
-                          `UPDATE ligands 
-                           SET preparation_status = 'failed',
-                               preparation_status_details = ?,
-                               updated_at = NOW()
-                           WHERE id = ?`,
-                          [JSON.stringify({ error: message.error }), ligand.id]
-                      );
-                      // Emit socket event if needed
-                      io.emit('ligand_processed', { ligandId: ligand.id, status: 'failed', error: message.error });
-                  }
-              });
-              
-              // Handle worker errors
-              worker.on('error', async (error) => {
-                  console.error(`[Ligand Processing] Worker error for ligand ${ligand.id}:`, error);
-                  summary.failed++;
-                  
-                  // Update ligand status to failed
-                  await pool.execute(
-                      `UPDATE ligands 
-                       SET preparation_status = 'failed',
-                           preparation_status_details = ?,
-                           updated_at = NOW()
-                       WHERE id = ?`,
-                      [JSON.stringify({ error: error.message }), ligand.id]
-                  );
-                  io.emit('ligand_processed', { ligandId: ligand.id, status: 'failed', error: error.message });
-              });
-              
-              // Handle worker exit
-              worker.on('exit', (code) => {
-                  console.log(`[Ligand Processing] Worker exit for ligand ${ligand.id} with code:`, code);
-              });
-              
-          } catch (error) {
-              console.error(`[Ligand Processing] Error processing ligand ${ligand.id}:`, error);
+            } else {
+              console.error('Error processing ligand:', result.error);
+              await connection.query(
+                'UPDATE ligands SET status = ?, preparation_status = ?, preparation_status_details = ?, updated_at = NOW() WHERE id = ?',
+                ['failed', 'failed', result.error, ligand.id]
+              );
               summary.failed++;
-              
-              // Update ligand status to failed
-              await pool.execute(
-                  `UPDATE ligands 
-                   SET preparation_status = 'failed',
-                       preparation_status_details = ?,
-                       updated_at = NOW()
-                   WHERE id = ?`,
-                  [JSON.stringify({ error: error.message }), ligand.id]
-              );
-              io.emit('ligand_processed', { ligandId: ligand.id, status: 'failed', error: error.message });
-          }
+              io.emit('ligand_processed', { ligandId: ligand.id, status: 'failed', error: result.error });
+            }
+          });
+
+          worker.on('error', async (err) => {
+            console.error('Worker error:', err);
+            await connection.query(
+              'UPDATE ligands SET status = ?, preparation_status = ?, preparation_status_details = ?, updated_at = NOW() WHERE id = ?',
+              ['failed', 'failed', err.message, ligand.id]
+            );
+            summary.failed++;
+            io.emit('ligand_processed', { ligandId: ligand.id, status: 'failed', error: err.message });
+          });
+
+          worker.on('exit', (code) => {
+            if (code !== 0) {
+              console.error(`Worker stopped with exit code ${code}`);
+            }
+          });
+        } catch (error) {
+          console.error(`Error processing ligand ${ligand.id}:`, error);
+          summary.failed++;
+          await connection.query(
+            'UPDATE ligands SET status = ?, preparation_status = ?, preparation_status_details = ?, updated_at = NOW() WHERE id = ?',
+            ['failed', 'failed', error.message, ligand.id]
+          );
+          io.emit('ligand_processed', { ligandId: ligand.id, status: 'failed', error: error.message });
+        }
       }
-      
-      // It's crucial to send the response after all workers have been spun up,
-      // but the actual DB updates will happen asynchronously.
-      // For a more robust solution, you might want to track worker completion
-      // and send a final summary when all are done.
+
       res.json({ status: 'success', summary });
-      
-  } catch (error) {
+    } catch (error) {
       console.error('[Ligand Processing] Error:', error);
-      if (pool) {
-          await pool.end();
-      }
       res.status(500).json({ error: error.message });
-  }
-});
+    } finally {
+      if (connection) connection.release();
+    }
+  });
 
   return router;
 };

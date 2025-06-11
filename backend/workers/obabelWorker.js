@@ -1,49 +1,60 @@
-const { parentPort, workerData } = require('worker_threads');
-const { execSync } = require('child_process');
-const path = require('path');
-const fs = require('fs'); // Import fs for temporary file operations
-const os = require('os'); // Import os for temporary directory creation
+const { ligandSmiles, outputFormat, ligandId, preparationSettings } = workerData;
 
-const { ligandSmiles, outputFormat } = workerData;
+async function run() {
+  // Define output directory for prepared ligands
+  const preparedLigandDir = path.join(process.cwd(), 'prepared_ligand', ligandId);
+  await fs.mkdir(preparedLigandDir, { recursive: true });
 
-try {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'obabel-ligand-'));
-  const inputSmilesFile = path.join(tempDir, 'input.smi');
-  const outputPdbqtFile = path.join(tempDir, `output.${outputFormat}`);
+  const inputSmilesFile = path.join(preparedLigandDir, 'input.smi');
+  const outputPdbqtFile = path.join(preparedLigandDir, `output.${outputFormat}`);
 
-  // Write SMILES string to a temporary file
-  fs.writeFileSync(inputSmilesFile, ligandSmiles);
+  try {
+    // Write SMILES string to a temporary file
+    await fs.writeFile(inputSmilesFile, ligandSmiles);
 
-  let command = `obabel ${inputSmilesFile} -O ${outputPdbqtFile}`;
-  const statusUpdates = {};
+    // Construct the OpenBabel command using 'conda run'
+    // Assumes 'conda' is in the system's PATH. 'openbabel_env' is the name of your conda environment.
+    let command = `conda run -n openbabel_env obabel ${inputSmilesFile} -O ${outputPdbqtFile}`;
 
-  // Add common preparation flags for ligands (e.g., adding hydrogens, calculating charges)
-  // These flags are typically applied during conversion to PDBQT for docking
-  command += ' -h'; // Add hydrogens
-  command += ' -p 7.4'; // Set pH for protonation (common for docking)
-  command += ' --gen3d'; // Generate 3D coordinates if not present
+    if (preparationSettings.assign_charges) {
+      command += ' --partialcharge gasteiger';
+      if (preparationSettings.ph) {
+        command += ` -p ${preparationSettings.ph}`;
+      } else {
+        command += ' -h'; // Add hydrogens for protonation if pH not specified
+      }
+    } else if (preparationSettings.add_hydrogens) {
+      command += ' -h'; // Just add hydrogens without charge assignment
+    }
 
-  // Apply output format
-  command += ` -o ${outputFormat}`;
+    if (preparationSettings.generate_conformers) {
+      command += ' --gen3d';
+      if (preparationSettings.max_conformers) {
+        command += ` -n ${preparationSettings.max_conformers}`;
+      }
+    }
 
-  // Execute the command
-  execSync(command, { encoding: 'utf-8' });
+    console.log(`[obabelWorker] Executing command: ${command}`);
 
-  // Read the generated PDBQT content
-  const pdbqtContent = fs.readFileSync(outputPdbqtFile, 'utf8');
+    const stdout = execSync(command, { encoding: 'utf8' });
+    console.log('[obabelWorker] OpenBabel stdout:', stdout);
 
-  // Clean up temporary files
-  fs.unlinkSync(inputSmilesFile);
-  fs.unlinkSync(outputPdbqtFile);
-  fs.rmdirSync(tempDir);
+    // Read the prepared PDBQT content (or whatever format was requested)
+    const preparedLigandContent = await fs.readFile(outputPdbqtFile, 'utf8');
 
-  parentPort.postMessage({ status: 'success', pdbqtContent, preparedSmiles: ligandSmiles });
-} catch (error) {
-  console.error('[obabelWorker] Error during ligand processing:', error.message);
-  // Clean up temp directory on error too
-  const tempDir = path.join(os.tmpdir(), 'obabel-ligand-'); // Reconstruct tempDir path
-  if (fs.existsSync(tempDir)) {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+    // Clean up temporary files
+    await fs.unlink(inputSmilesFile);
+
+    parentPort.postMessage({ status: 'success', preparedLigandPath: outputPdbqtFile, preparedSmiles: ligandSmiles });
+
+  } catch (error) {
+    console.error('[obabelWorker] Error during ligand processing:', error.message);
+    // Clean up the prepared ligand directory on error
+    if (await fs.access(preparedLigandDir, fs.constants.R_OK)) {
+        await fs.rm(preparedLigandDir, { recursive: true, force: true });
+    }
+    parentPort.postMessage({ status: 'error', error: error.message });
   }
-  parentPort.postMessage({ status: 'error', error: error.message, statusUpdates: {} });
 }
+
+run(); 

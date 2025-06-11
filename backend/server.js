@@ -3,6 +3,8 @@ const http = require('http');
 const socketIo = require('socket.io');
 const cors = require('cors');
 require('dotenv').config();
+console.log('[server.js] process.env.OPENBABEL_PATH:', process.env.OPENBABEL_PATH);
+process.env.PYTHON_PATH = 'C:\\Users\\mukes\\miniconda3\\envs\\openbabel_env\\python.exe';
 
 const app = express();
 const server = http.createServer(app);
@@ -33,7 +35,7 @@ app.use('/api/protein-processing', require('./routes/proteins-process'));
 
 // Routes with Socket.IO - Register after specific routes
 app.use('/api/proteins', require('./routes/proteins')(io));
-app.use('/api/ligands', require('./routes/ligands')(io));
+app.use('/api/ligands', require('./routes/ligands')(io, process.env.OPENBABEL_PATH));
 app.use('/api/docking', require('./routes/docking')(io));
 
 // Error handling middleware
