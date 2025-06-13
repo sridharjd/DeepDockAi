@@ -10,10 +10,11 @@ import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { useProteins, useCreateProtein, useUpdateProtein, useDeleteProtein } from '@/hooks/useProteins';
-import { Atom, Upload, FileText, Database, Trash2, Eye, Settings, Grid3X3, CheckCircle, Clock, XCircle, ArrowRight } from 'lucide-react';
+import { Atom, Upload, FileText, Database, Trash2, Eye, Settings, Pocket, CheckCircle, Clock, XCircle, ArrowRight } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import GridSetupModal from '@/components/GridSetupModal';
 import Viewer3DModal from '@/components/Viewer3DModal';
+import PocketDetectionView from './PocketDetectionView';
 
 interface ProteinPreparationWorkflowProps {
   organizationId?: string;
@@ -38,10 +39,11 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
     remove_water: true,
     add_hydrogens: true,
     assign_charges: true,
-    remove_heteroatoms: false,
+    remove_heteroatoms: true,
     optimize_side_chains: false,
     ph: 7.4,
-    output_format: 'pdbqt' as 'pdbqt' | 'pdb' | 'mol2'
+    output_format: 'pdbqt' as 'pdbqt' | 'pdb' | 'mol2',
+    detect_pockets: true
   });
 
   const { data: proteins, isLoading } = useProteins();
@@ -510,6 +512,19 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                       />
                       <Label>Optimize Side Chains</Label>
                     </div>
+                    <div className="flex items-center space-x-2">
+                      <Switch
+                        checked={preparationSettings.detect_pockets}
+                        disabled={true}
+                        onCheckedChange={(checked) => 
+                          setPreparationSettings(prev => ({ ...prev, detect_pockets: checked }))
+                        }
+                      />
+                      <Label className="flex items-center">
+                        Detect Pockets
+                        <Badge variant="secondary" className="ml-2">Required</Badge>
+                      </Label>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
@@ -582,7 +597,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                 <CardHeader>
                   <CardTitle>Ready for Docking</CardTitle>
                   <CardDescription>
-                    Manage prepared proteins for docking simulations
+                    Manage prepared proteins and their detected pockets for docking simulations
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -601,13 +616,11 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                           variant="outline" 
                           size="sm" 
                           onClick={() => {
-                            // Move selected proteins to docking
                             const selectedReadyProteins = proteins?.filter(p => 
                               p.preparation_status === 'completed' && 
                               selectedProteins.includes(p.id)
                             ) || [];
                             if (selectedReadyProteins.length > 0) {
-                              // Update selected state for docking
                               selectedReadyProteins.forEach(protein => {
                                 updateProteinMutation.mutate({
                                   id: protein.id,
@@ -634,44 +647,54 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                       </div>
                     </div>
 
-                    <div className="space-y-2">
+                    <div className="space-y-4">
                       {proteins?.filter(p => p.preparation_status === 'completed').map((protein) => (
-                        <div key={protein.id} className="flex items-center justify-between p-3 border rounded">
-                          <div className="flex items-center space-x-3">
-                            <input
-                              type="checkbox"
-                              checked={selectedProteins.includes(protein.id)}
-                              onChange={() => handleSelectProtein(protein.id)}
-                            />
-                            <div>
-                              <h4 className="font-medium">{protein.name}</h4>
-                              <p className="text-sm text-gray-600">
-                                {protein.pdb_id || 'Custom sequence'} • {getStatusBadge(protein.preparation_status)}
-                              </p>
+                        <div key={protein.id} className="space-y-4">
+                          <div className="flex items-center justify-between p-3 border rounded">
+                            <div className="flex items-center space-x-3">
+                              <input
+                                type="checkbox"
+                                checked={selectedProteins.includes(protein.id)}
+                                onChange={() => handleSelectProtein(protein.id)}
+                              />
+                              <div>
+                                <h4 className="font-medium">{protein.name}</h4>
+                                <p className="text-sm text-gray-600">
+                                  {protein.pdb_id || 'Custom sequence'} • {getStatusBadge(protein.preparation_status)}
+                                </p>
+                                {protein.pockets && protein.pockets.length > 0 && (
+                                  <p className="text-sm text-blue-600 mt-1">
+                                    {protein.pockets.length} pocket(s) detected
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center space-x-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => {
+                                  setSelectedProtein(protein);
+                                  setViewerModalOpen(true);
+                                }}
+                              >
+                                <Eye className="h-4 w-4" />
+                              </Button>
                             </div>
                           </div>
-                          <div className="flex items-center space-x-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => {
-                                setSelectedProtein(protein);
+                          
+                          {protein.pockets && protein.pockets.length > 0 && (
+                            <PocketDetectionView
+                              protein={protein}
+                              onViewPocket={(pocket) => {
+                                setSelectedProtein({
+                                  ...protein,
+                                  selectedPocket: pocket
+                                });
                                 setViewerModalOpen(true);
                               }}
-                            >
-                              <Eye className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => {
-                                setSelectedProtein(protein);
-                                setGridModalOpen(true);
-                              }}
-                            >
-                              <Grid3X3 className="h-4 w-4" />
-                            </Button>
-                          </div>
+                            />
+                          )}
                         </div>
                       ))}
                       
@@ -688,26 +711,12 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
       </Card>
 
       {selectedProtein && (
-        <>
-          <GridSetupModal
-            open={gridModalOpen}
-            onOpenChange={setGridModalOpen}
-            protein={selectedProtein}
-            onSave={(gridSettings) => {
-              updateProteinMutation.mutate({
-                id: selectedProtein.id,
-                data: { grid_settings: gridSettings }
-              });
-            }}
-          />
-          
-          <Viewer3DModal
-            isOpen={viewerModalOpen}
-            onClose={() => setViewerModalOpen(false)}
-            data={selectedProtein}
-            type="protein"
-          />
-        </>
+        <Viewer3DModal
+          isOpen={viewerModalOpen}
+          onClose={() => setViewerModalOpen(false)}
+          data={selectedProtein}
+          type="protein"
+        />
       )}
     </div>
   );

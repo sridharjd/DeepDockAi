@@ -30,7 +30,7 @@ module.exports = (io) => {
     }
   });
 
-  // Create new protein (without file columns)
+  // Create new protein
   router.post('/', authenticateToken, async (req, res) => {
     try {
       const pool = mysql.createPool(dbConfig);
@@ -50,20 +50,20 @@ module.exports = (io) => {
         chains = null,
         residues = null,
         selected_chains = [],
-        binding_sites = null,
-        grid_settings = null
+        pockets = [],
+        selected = false
       } = req.body;
 
       const [result] = await pool.execute(
         `INSERT INTO proteins (
           id, name, pdb_id, uniprot_id, description, sequence, prepared_sequence,
           preparation_status, preparation_settings, resolution, method, chains, residues,
-          selected_chains, binding_sites, grid_settings, selected, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          selected_chains, pockets, selected, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           proteinId, name, pdb_id, uniprot_id, description, sequence, prepared_sequence,
           preparation_status, JSON.stringify(preparation_settings), resolution, method, chains, residues,
-          JSON.stringify(selected_chains), JSON.stringify(binding_sites), JSON.stringify(grid_settings), false, req.user.id,
+          JSON.stringify(selected_chains), JSON.stringify(pockets), selected, req.user.id,
           new Date().toISOString().slice(0, 19).replace('T', ' '),
           new Date().toISOString().slice(0, 19).replace('T', ' ')
         ]
@@ -77,7 +77,7 @@ module.exports = (io) => {
     }
   });
 
-  // Update protein (without file columns)
+  // Update protein
   router.put('/:id', authenticateToken, async (req, res) => {
     try {
       const pool = mysql.createPool(dbConfig);
@@ -90,13 +90,13 @@ module.exports = (io) => {
       const allowedFields = [
         'name', 'pdb_id', 'uniprot_id', 'description', 'sequence', 'prepared_sequence',
         'preparation_status', 'preparation_settings', 'resolution', 'method', 'chains', 'residues',
-        'selected_chains', 'binding_sites', 'grid_settings', 'selected'
+        'selected_chains', 'pockets', 'selected'
       ];
       
       allowedFields.forEach(field => {
         if (req.body[field] !== undefined) {
           updateFields.push(`${field} = ?`);
-          if (['preparation_settings', 'selected_chains', 'binding_sites', 'grid_settings'].includes(field)) {
+          if (['preparation_settings', 'selected_chains', 'pockets'].includes(field)) {
             updateValues.push(JSON.stringify(req.body[field]));
           } else {
             updateValues.push(req.body[field]);

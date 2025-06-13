@@ -13,10 +13,16 @@ async function run() {
     const pythonScript = path.join(__dirname, '../python/protein_processor.py');
     console.log('[Python Worker] Python script path:', pythonScript);
     
+    // Ensure pocket detection is enabled
+    const settings = {
+      ...preparation_settings,
+      detect_pockets: true
+    };
+    
     // Prepare input data
     const inputData = {
       protein_data: protein,
-      preparation_settings: preparation_settings
+      preparation_settings: settings
     };
     
     console.log('[Python Worker] Spawning Python process');
@@ -62,6 +68,11 @@ async function run() {
         console.log('[Python Worker] Parsing Python output');
         const result = JSON.parse(stdout.trim());
         console.log('[Python Worker] Processing result:', result);
+        
+        // Validate pocket detection results
+        if (result.status === 'success' && (!result.pockets || result.pockets.length === 0)) {
+          throw new Error('Pocket detection failed: No pockets detected');
+        }
         
         parentPort.postMessage(result);
       } catch (error) {

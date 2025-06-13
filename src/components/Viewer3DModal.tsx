@@ -1,14 +1,15 @@
-
 import React, { useEffect, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Download, Eye } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Protein } from '@/hooks/useProteins';
+import * as NGL from 'ngl';
 
 export interface Viewer3DModalProps {
   isOpen: boolean;
   onClose: () => void;
-  data: any;
+  data: Protein & { selectedPocket?: any };
   type: 'protein' | 'ligand';
 }
 
@@ -18,30 +19,75 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
   data,
   type
 }) => {
-  const viewerRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<any>(null);
+  const componentRef = useRef<any>(null);
 
   useEffect(() => {
-    if (isOpen && viewerRef.current && data) {
-      // Initialize 3D viewer based on type
-      if (type === 'protein') {
-        // Use NGL Viewer for proteins
-        initializeProteinViewer();
-      } else {
-        // Use 3Dmol for ligands
-        initializeLigandViewer();
+    if (isOpen && containerRef.current) {
+      // Initialize NGL stage
+      stageRef.current = new NGL.Stage(containerRef.current, {
+        backgroundColor: 'white',
+        quality: 'medium',
+      });
+
+      // Load protein structure
+      if (data.prepared_sequence) {
+        const blob = new Blob([data.prepared_sequence], { type: 'text/plain' });
+        const url = URL.createObjectURL(blob);
+        
+        stageRef.current.loadFile(url, { defaultRepresentation: true })
+          .then((component: any) => {
+            componentRef.current = component;
+            
+            // Add default representation
+            component.addRepresentation('cartoon', {
+              color: 'residueindex',
+              opacity: 0.8,
+            });
+
+            // Add surface representation
+            component.addRepresentation('surface', {
+              opacity: 0.3,
+              color: 'white',
+            });
+
+            // If a pocket is selected, highlight it
+            if (data.selectedPocket) {
+              const pocket = data.selectedPocket;
+              
+              // Create pocket surface
+              component.addRepresentation('surface', {
+                sele: pocket.residues.join(' or '),
+                opacity: 0.7,
+                color: 'red',
+              });
+
+              // Add pocket center as sphere
+              const sphere = new NGL.Shape('pocket-center');
+              sphere.addSphere(
+                [pocket.center.x, pocket.center.y, pocket.center.z],
+                [1, 0, 0],
+                2
+              );
+              stageRef.current.addShape(sphere, {
+                color: 'red',
+                opacity: 0.8,
+              });
+            }
+
+            // Center the view
+            stageRef.current.autoView();
+          });
       }
+
+      return () => {
+        if (stageRef.current) {
+          stageRef.current.dispose();
+        }
+      };
     }
-  }, [isOpen, data, type]);
-
-  const initializeProteinViewer = () => {
-    // NGL Viewer implementation for protein sequences
-    console.log('Initializing protein viewer for:', data);
-  };
-
-  const initializeLigandViewer = () => {
-    // 3Dmol implementation for ligand SMILES
-    console.log('Initializing ligand viewer for:', data);
-  };
+  }, [isOpen, data]);
 
   const handleDownload = (format: string) => {
     console.log(`Downloading ${type} in ${format} format`);
@@ -50,57 +96,14 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-4xl max-h-[80vh]">
+      <DialogContent className="max-w-4xl h-[80vh]">
         <DialogHeader>
-          <DialogTitle className="flex items-center">
-            <Eye className="h-5 w-5 mr-2" />
-            3D Viewer - {data?.name || 'Structure'}
+          <DialogTitle>
+            {type === 'protein' ? 'Protein Structure Viewer' : 'Ligand Viewer'}
+            {data.selectedPocket && ` - Pocket #${data.selectedPocket.rank}`}
           </DialogTitle>
         </DialogHeader>
-        
-        <div className="space-y-4">
-          <div className="flex justify-between items-center">
-            <div className="flex items-center space-x-2">
-              <span className="text-sm font-medium">Download Format:</span>
-              <Select onValueChange={handleDownload}>
-                <SelectTrigger className="w-32">
-                  <SelectValue placeholder="Format" />
-                </SelectTrigger>
-                <SelectContent>
-                  {type === 'protein' ? (
-                    <>
-                      <SelectItem value="pdb">PDB</SelectItem>
-                      <SelectItem value="pdbqt">PDBQT</SelectItem>
-                      <SelectItem value="mol2">MOL2</SelectItem>
-                      <SelectItem value="fasta">FASTA</SelectItem>
-                    </>
-                  ) : (
-                    <>
-                      <SelectItem value="sdf">SDF</SelectItem>
-                      <SelectItem value="mol">MOL</SelectItem>
-                      <SelectItem value="mol2">MOL2</SelectItem>
-                      <SelectItem value="pdb">PDB</SelectItem>
-                    </>
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
-            <Button variant="outline" size="sm">
-              <Download className="h-4 w-4 mr-2" />
-              Download
-            </Button>
-          </div>
-          
-          <div 
-            ref={viewerRef}
-            className="w-full h-96 border rounded-lg bg-gray-50"
-            style={{ minHeight: '400px' }}
-          >
-            <div className="flex items-center justify-center h-full text-gray-500">
-              3D Viewer will be initialized here
-            </div>
-          </div>
-        </div>
+        <div ref={containerRef} className="w-full h-full" />
       </DialogContent>
     </Dialog>
   );

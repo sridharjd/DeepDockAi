@@ -33,16 +33,23 @@ export interface Protein {
   chains?: string;
   residues?: number;
   selected_chains?: string[];
-  binding_sites?: any;
-  grid_settings?: {
-    auto_grid: boolean;
-    center_x?: number;
-    center_y?: number;
-    center_z?: number;
-    size_x?: number;
-    size_y?: number;
-    size_z?: number;
-  };
+  pockets?: {
+    id: string;
+    rank: number;
+    score: number;
+    center: {
+      x: number;
+      y: number;
+      z: number;
+    };
+    size: {
+      x: number;
+      y: number;
+      z: number;
+    };
+    residues: string[];
+    surface_points: number;
+  }[];
   selected?: boolean;
   structure_source?: 'alphafold' | 'rcsb' | 'unknown';
   created_by: string;

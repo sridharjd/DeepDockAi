@@ -3,6 +3,7 @@ import sys
 import json
 import logging
 import requests
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from pdbfixer import pdbfixer # Keep this line, but comment out if it's the old import
@@ -13,6 +14,8 @@ import openbabel
 from openbabel import openbabel
 # import sqlite3 # Remove this import
 from typing import Dict, Any, Optional, List, Tuple
+import config  # Changed from relative import to absolute import
+import csv
 
 # Configure logging
 logging.basicConfig(
@@ -220,6 +223,143 @@ def download_alphafold_pdb(uniprot_id: str, output_path: str) -> bool:
         logger.warning(f"AlphaFold structure not found for UniProt ID: {uniprot_id}")
         return False
 
+def run_p2rank_pocket_detection(pdb_file: str, output_dir: str) -> Dict[str, Any]:
+    """Run P2Rank pocket detection on a PDB file."""
+    logger.info(f"Running P2Rank pocket detection on: {pdb_file}")
+    
+    try:
+        # Create output directory for P2Rank
+        p2rank_output_dir = os.path.join(output_dir, 'p2rank_output')
+        os.makedirs(p2rank_output_dir, exist_ok=True)
+        
+        # Get the base filename with extension
+        base_filename = os.path.basename(pdb_file)
+        
+        # Run P2Rank command with default configuration
+        p2rank_cmd = config.P2RANK_CMD + [
+            '-f', pdb_file,
+            '-o', p2rank_output_dir
+        ]
+        
+        # Log the full command for debugging
+        logger.info(f"P2Rank command: {' '.join(p2rank_cmd)}")
+        
+        # Check if Java is available
+        try:
+            java_version = subprocess.run([config.JAVA_BIN, '-version'], stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            logger.info(f"Java version: {java_version.stderr}")
+        except FileNotFoundError:
+            raise Exception(f"Java not found at: {config.JAVA_BIN}")
+            
+        # Check if P2Rank files exist
+        if not os.path.exists(config.P2RANK_JAR):
+            raise Exception(f"P2Rank JAR not found at: {config.P2RANK_JAR}")
+            
+        lib_dir = os.path.dirname(config.P2RANK_LIB.replace('*', ''))
+        if not os.path.exists(lib_dir):
+            raise Exception(f"P2Rank lib directory not found at: {lib_dir}")
+            
+        if not os.path.exists(config.P2RANK_CONFIG):
+            raise Exception(f"P2Rank config file not found at: {config.P2RANK_CONFIG}")
+        
+        # Run P2Rank
+        result = subprocess.run(p2rank_cmd, stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        
+        # Log P2Rank output for debugging
+        logger.info(f"P2Rank stdout: {result.stdout}")
+        logger.info(f"P2Rank stderr: {result.stderr}")
+        
+        if result.returncode != 0:
+            raise Exception(f"P2Rank failed: {result.stderr}")
+        
+        # Parse P2Rank output
+        predictions_csv = os.path.join(p2rank_output_dir, f"{base_filename}_predictions.csv")
+        
+        logger.info(f"Looking for predictions file: {predictions_csv}")
+        
+        if not os.path.exists(predictions_csv):
+            raise Exception(f"P2Rank predictions file not found at {predictions_csv}")
+        
+        # Parse predictions
+        pockets = []
+        try:
+            with open(predictions_csv, 'r') as f:
+                # Skip header line
+                next(f)
+                for line in f:
+                    # Split by comma and strip whitespace from each part
+                    parts = [p.strip() for p in line.split(',')]
+                    
+                    # Based on the screenshot, we need at least 10 columns
+                    # name, rank, score, probability, sas_point, surf_aton, center_x, center_y, center_z, residue_ids
+                    if len(parts) >= 10:  
+                        try:
+                            # Extract pocket ID from the 'name' column (e.g., "pocket1" -> "1")
+                            pocket_id_str = parts[0].strip()
+                            if pocket_id_str.startswith('pocket'):
+                                pocket_id = int(pocket_id_str.replace('pocket', ''))
+                            else:
+                                # Fallback if the prefix is missing or different, try to parse as int directly
+                                pocket_id = int(pocket_id_str)
+
+                            rank = int(parts[1])
+                            score = float(parts[2])
+                            # probability = float(parts[3]) # Not currently mapped to output struct
+                            sas_points = int(float(parts[4]))  # 'sas_point' for surface_points
+                            surf_atoms = int(float(parts[5]))  # 'surf_aton' for size
+                            center_x = float(parts[6])
+                            center_y = float(parts[7])
+                            center_z = float(parts[8])
+                            
+                            # Parse residues directly from the 'residue_ids' column (index 9)
+                            residues_str = parts[9].strip()
+                            # Split by space; if empty string, result is an empty list
+                            residues = residues_str.split(' ') if residues_str else []
+
+                            pocket = {
+                                'id': f"pocket{pocket_id}",
+                                'rank': rank,
+                                'score': score,
+                                'center': {
+                                    'x': center_x,
+                                    'y': center_y,
+                                    'z': center_z
+                                },
+                                'size': {
+                                    'x': surf_atoms,  # Using surf_aton for size
+                                    'y': surf_atoms,
+                                    'z': surf_atoms
+                                },
+                                'residues': residues,
+                                'surface_points': sas_points
+                            }
+                            pockets.append(pocket)
+                            logger.info(f"Pocket {pocket_id} has {len(residues)} residues")
+                        except (ValueError, IndexError) as e:
+                            logger.error(f"Error parsing pocket data from line: {str(e)}")
+                            logger.error(f"Line data: {line.strip()}")
+                            continue
+                    else:
+                        logger.warning(f"Skipping line due to insufficient columns: {line.strip()}")
+        except Exception as e:
+            logger.error(f"Error reading predictions file: {str(e)}")
+            raise Exception(f"Failed to parse P2Rank predictions file: {str(e)}")
+        
+        if not pockets:
+            raise Exception("No pockets detected in the protein structure")
+            
+        return {
+            'status': 'success',
+            'pockets': pockets
+        }
+        
+    except Exception as e:
+        logger.error(f"Error in P2Rank pocket detection: {str(e)}")
+        return {
+            'status': 'error',
+            'error': str(e)
+        }
+
 def process_protein(protein_data: Dict[str, Any], settings: Dict[str, Any]) -> Dict[str, Any]:
     """Process a single protein structure, using AlphaFold as primary source, RCSB as fallback."""
     try:
@@ -237,8 +377,8 @@ def process_protein(protein_data: Dict[str, Any], settings: Dict[str, Any]) -> D
         os.makedirs(pdbqt_dir, exist_ok=True)
         
         # Define file paths
-        downloaded_pdb = os.path.join(pdb_dir, f"{protein_id}_source.pdb")  # Source file (AlphaFold or RCSB)
-        input_pdb = os.path.join(pdb_dir, f"{protein_id}_input.pdb")  # Preprocessed file
+        downloaded_pdb = os.path.join(pdb_dir, f"{protein_id}_source.pdb")
+        input_pdb = os.path.join(pdb_dir, f"{protein_id}_input.pdb")
         prepared_pdb = os.path.join(pdb_dir, f"{protein_id}_prepared.pdb")
         prepared_pdbqt = os.path.join(pdbqt_dir, f"{protein_id}_prepared.pdbqt")
         
@@ -290,15 +430,41 @@ def process_protein(protein_data: Dict[str, Any], settings: Dict[str, Any]) -> D
             prepare_with_pdbfixer(input_pdb, prepared_pdb, settings)
             convert_to_pdbqt(prepared_pdb, prepared_pdbqt)
             
+            # Always run P2Rank pocket detection
+            logger.info("Running mandatory P2Rank pocket detection")
+            pocket_result = run_p2rank_pocket_detection(prepared_pdb, pdb_dir)
+            
+            if pocket_result['status'] == 'error':
+                raise ValueError(f"Pocket detection failed: {pocket_result['error']}")
+            
+            if not pocket_result.get('pockets'):
+                raise ValueError("No pockets detected in the protein structure")
+            
+            # Add P2Rank specific fields
+            p2rank_output_dir = os.path.join(pdb_dir, 'p2rank_output')
+            logger.info(f"P2Rank output directory: {p2rank_output_dir}")
+
+            # Calculate mean score
+            pockets = pocket_result['pockets']
+            mean_score = sum(p['score'] for p in pockets) / len(pockets) if pockets else 0
+
             return {
                 "status": "success",
                 "protein_id": protein_id,
                 "prepared_files": {
-                    "pdb": prepared_pdb,
-                    "pdbqt": prepared_pdbqt
+                    "pdb": os.path.relpath(prepared_pdb, pdb_dir),
+                    "pdbqt": os.path.relpath(prepared_pdbqt, pdbqt_dir)
                 },
                 "preparation_settings": settings,
-                "warnings": warnings
+                "pockets": pockets,
+                "warnings": warnings,
+                "p2rank_output_path": os.path.relpath(p2rank_output_dir, pdb_dir),
+                "p2rank_status": "completed",
+                "p2rank_error_message": None,
+                "p2rank_completed_at": datetime.now().isoformat(),
+                "p2rank_settings": {"detect_pockets": True},
+                "p2rank_pocket_count": len(pockets),
+                "p2rank_mean_score": round(mean_score, 3)
             }
             
         except ValueError as e:

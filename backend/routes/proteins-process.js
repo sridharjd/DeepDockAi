@@ -65,15 +65,33 @@ router.post('/process', async (req, res) => {
                             console.log(`[Protein Processing] Attempting to update protein ${protein.id} with paths:`);
                             console.log(`[Protein Processing] PDB Path: ${preparedPdbPath}`);
                             console.log(`[Protein Processing] PDBQT Path: ${preparedPdbqtPath}`);
+                            
+                            // Extract P2Rank specific data from the message
+                            const p2rankOutputPath = message.p2rank_output_path || null;
+                            const p2rankStatus = message.p2rank_status || 'failed'; // Default to failed if not provided
+                            const p2rankErrorMessage = message.p2rank_error_message || null;
+                            const p2rankCompletedAt = message.p2rank_completed_at ? new Date(message.p2rank_completed_at) : null;
+                            const p2rankSettings = message.p2rank_settings || {};
+                            const pocketsData = message.pockets || [];
+                            const p2rankPocketCount = message.p2rank_pocket_count !== undefined ? message.p2rank_pocket_count : 0;
+                            const p2rankMeanScore = message.p2rank_mean_score !== undefined ? message.p2rank_mean_score : null;
 
                             // Update protein in database
                             await pool.execute(
                                 `UPDATE proteins 
-                                 SET preparation_status = ?, 
+                                 SET preparation_status = ?,
                                      preparation_settings = ?,
                                      prepared_pdb_path = ?,
                                      prepared_pdbqt_path = ?,
                                      preparation_status_details = ?,
+                                     p2rank_output_path = ?,
+                                     p2rank_status = ?,
+                                     p2rank_error_message = ?,
+                                     p2rank_completed_at = ?,
+                                     p2rank_settings = ?,
+                                     pockets = ?,
+                                     p2rank_pocket_count = ?,
+                                     p2rank_mean_score = ?,
                                      updated_at = NOW()
                                  WHERE id = ?`,
                                 [
@@ -82,6 +100,14 @@ router.post('/process', async (req, res) => {
                                     preparedPdbPath,
                                     preparedPdbqtPath,
                                     JSON.stringify(statusDetails),
+                                    p2rankOutputPath,
+                                    p2rankStatus,
+                                    p2rankErrorMessage,
+                                    p2rankCompletedAt,
+                                    JSON.stringify(p2rankSettings),
+                                    JSON.stringify(pocketsData),
+                                    p2rankPocketCount,
+                                    p2rankMeanScore,
                                     protein.id
                                 ]
                             );
