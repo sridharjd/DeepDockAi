@@ -9,7 +9,7 @@ import * as NGL from 'ngl';
 export interface Viewer3DModalProps {
   isOpen: boolean;
   onClose: () => void;
-  data: Protein & { selectedPocket?: any };
+  data: Protein & { selectedPocket?: any } | any; // Allow any type for ligand data
   type: 'protein' | 'ligand';
 }
 
@@ -31,8 +31,8 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
         quality: 'medium',
       });
 
-      // Load protein structure
-      if (data.prepared_sequence) {
+      // Load structure based on type
+      if (type === 'protein' && data.prepared_sequence) {
         const blob = new Blob([data.prepared_sequence], { type: 'text/plain' });
         const url = URL.createObjectURL(blob);
         
@@ -79,6 +79,24 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
             // Center the view
             stageRef.current.autoView();
           });
+      } else if (type === 'ligand' && data.prepared_structure) {
+        // Load ligand structure
+        const blob = new Blob([data.prepared_structure], { type: 'text/plain' });
+        const url = URL.createObjectURL(blob);
+        
+        stageRef.current.loadFile(url, { defaultRepresentation: true })
+          .then((component: any) => {
+            componentRef.current = component;
+            
+            // Add ball and stick representation for ligand
+            component.addRepresentation('ball+stick', {
+              color: 'element',
+              opacity: 0.8,
+            });
+
+            // Center the view
+            stageRef.current.autoView();
+          });
       }
 
       return () => {
@@ -87,7 +105,7 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
         }
       };
     }
-  }, [isOpen, data]);
+  }, [isOpen, data, type]);
 
   const handleDownload = (format: string) => {
     console.log(`Downloading ${type} in ${format} format`);
@@ -100,7 +118,7 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
         <DialogHeader>
           <DialogTitle>
             {type === 'protein' ? 'Protein Structure Viewer' : 'Ligand Viewer'}
-            {data.selectedPocket && ` - Pocket #${data.selectedPocket.rank}`}
+            {type === 'protein' && data?.selectedPocket && ` - Pocket #${data.selectedPocket.rank}`}
           </DialogTitle>
         </DialogHeader>
         <div ref={containerRef} className="w-full h-full" />
@@ -109,4 +127,4 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
   );
 };
 
-export default Viewer3DModal;
+export default Viewer3DModal; 
