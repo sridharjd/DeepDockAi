@@ -191,18 +191,55 @@ def convert_to_pdbqt(pdb_file: str, pdbqt_file: str) -> None:
     logger.info(f"Converting PDB to PDBQT: {pdb_file}")
     
     try:
-        obConversion = openbabel.OBConversion()
-        obConversion.SetInAndOutFormats("pdb", "pdbqt")
+        # First try to use MGLTools' prepare_receptor4.py
+        mgltools_path = os.path.join(os.environ.get('MGLTOOLS_HOME', ''), 'MGLToolsPckgs', 'AutoDockTools', 'Utilities24')
+        prepare_receptor = os.path.join(mgltools_path, 'prepare_receptor4.py')
         
-        mol = openbabel.OBMol()
-        obConversion.ReadFile(mol, pdb_file)
+        if os.path.exists(prepare_receptor):
+            cmd = [
+                'python',
+                prepare_receptor,
+                '-r', pdb_file,
+                '-o', pdbqt_file,
+                '-A', 'hydrogens'  # Add hydrogens
+            ]
+            
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            
+            if result.returncode == 0 and os.path.exists(pdbqt_file) and os.path.getsize(pdbqt_file) > 0:
+                logger.info(f"Successfully converted to PDBQT using MGLTools: {pdbqt_file}")
+                return
+            else:
+                logger.warning(f"MGLTools conversion failed: {result.stderr}")
         
-        # Add hydrogens and compute Gasteiger charges
-        mol.AddHydrogens()
-        mol.CorrectForPH(7.4)
+        # If MGLTools fails or is not available, try OpenBabel
+        obabel_path = 'C:\\Users\\mukes\\miniconda3\\envs\\openbabel_env\\Library\\bin\\obabel.exe'
+        if not os.path.exists(obabel_path):
+            raise Exception(f"OpenBabel executable not found at: {obabel_path}")
+            
+        cmd = [
+            obabel_path,
+            pdb_file,
+            '-O', pdbqt_file,
+            '-h',  # Add hydrogens
+            '--gen3d',  # Generate 3D coordinates
+            '--partialcharge', 'gasteiger'  # Add Gasteiger charges
+        ]
         
-        # Write PDBQT file
-        obConversion.WriteFile(mol, pdbqt_file)
+        # Set environment variables for OpenBabel
+        env = os.environ.copy()
+        env['BABEL_DATADIR'] = os.path.join(os.path.dirname(obabel_path), '..', 'share', 'openbabel', '3.1.0')
+        env['BABEL_LIBDIR'] = os.path.dirname(obabel_path)
+        
+        logger.info(f"Running OpenBabel with BABEL_DATADIR={env['BABEL_DATADIR']}")
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        
+        if result.returncode != 0:
+            raise Exception(f"OpenBabel conversion failed: {result.stderr}")
+            
+        if not os.path.exists(pdbqt_file) or os.path.getsize(pdbqt_file) == 0:
+            raise Exception("OpenBabel did not create output file or file is empty")
+            
         logger.info(f"Successfully converted to PDBQT: {pdbqt_file}")
         
     except Exception as e:
@@ -428,7 +465,13 @@ def process_protein(protein_data: Dict[str, Any], settings: Dict[str, Any]) -> D
             
             # Prepare structure
             prepare_with_pdbfixer(input_pdb, prepared_pdb, settings)
-            convert_to_pdbqt(prepared_pdb, prepared_pdbqt)
+            
+            # Try PDBQT conversion but continue if it fails
+            try:
+                convert_to_pdbqt(prepared_pdb, prepared_pdbqt)
+            except Exception as e:
+                logger.warning(f"PDBQT conversion failed but continuing with pocket detection: {str(e)}")
+                prepared_pdbqt = None
             
             # Always run P2Rank pocket detection
             logger.info("Running mandatory P2Rank pocket detection")
@@ -453,7 +496,7 @@ def process_protein(protein_data: Dict[str, Any], settings: Dict[str, Any]) -> D
                 "protein_id": protein_id,
                 "prepared_files": {
                     "pdb": os.path.relpath(prepared_pdb, pdb_dir),
-                    "pdbqt": os.path.relpath(prepared_pdbqt, pdbqt_dir)
+                    "pdbqt": os.path.relpath(prepared_pdbqt, pdbqt_dir) if prepared_pdbqt else None
                 },
                 "preparation_settings": settings,
                 "pockets": pockets,
