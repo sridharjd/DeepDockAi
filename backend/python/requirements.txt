@@ -1,5 +1,6 @@
-
 rdkit
 biopython
 numpy
 scipy
+plotly
+pymysql

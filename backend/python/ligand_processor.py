@@ -315,7 +315,9 @@ def process_ligand(ligand_data, preparation_settings, openbabel_path=None):
                     prep_result = prepare_with_openbabel(obabel_executable_path, sdf_file, output_file_current_format, openbabel_settings)
                     
                     if prep_result and prep_result.get('prepared_file_path'):
-                        prepared_file_paths[fmt.lower()] = prep_result['prepared_file_path']
+                        # Convert absolute path to relative path from backend directory
+                        relative_path = os.path.relpath(prep_result['prepared_file_path'], backend_dir)
+                        prepared_file_paths[fmt.lower()] = relative_path
                         # Update prepared_smiles if it comes from this conversion (e.g., from PDBQT)
                         if prep_result.get('prepared_smiles'):
                             prepared_smiles_result = prep_result['prepared_smiles']

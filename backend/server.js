@@ -32,6 +32,7 @@ io.on('connection', (socket) => {
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/proteins-fasta', require('./routes/proteins-fasta'));
 app.use('/api/protein-processing', require('./routes/proteins-process'));
+app.use('/api/visualization', require('./routes/visualization'));
 
 // Routes with Socket.IO - Register after specific routes
 app.use('/api/proteins', require('./routes/proteins')(io));

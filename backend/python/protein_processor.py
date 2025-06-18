@@ -491,17 +491,20 @@ def process_protein(protein_data: Dict[str, Any], settings: Dict[str, Any]) -> D
             pockets = pocket_result['pockets']
             mean_score = sum(p['score'] for p in pockets) / len(pockets) if pockets else 0
 
+            # Get the backend directory (parent of python directory)
+            backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            
             return {
                 "status": "success",
                 "protein_id": protein_id,
                 "prepared_files": {
-                    "pdb": os.path.relpath(prepared_pdb, pdb_dir),
-                    "pdbqt": os.path.relpath(prepared_pdbqt, pdbqt_dir) if prepared_pdbqt else None
+                    "pdb": os.path.relpath(prepared_pdb, backend_dir),
+                    "pdbqt": os.path.relpath(prepared_pdbqt, backend_dir) if prepared_pdbqt else None
                 },
                 "preparation_settings": settings,
                 "pockets": pockets,
                 "warnings": warnings,
-                "p2rank_output_path": os.path.relpath(p2rank_output_dir, pdb_dir),
+                "p2rank_output_path": os.path.relpath(p2rank_output_dir, backend_dir),
                 "p2rank_status": "completed",
                 "p2rank_error_message": None,
                 "p2rank_completed_at": datetime.now().isoformat(),
