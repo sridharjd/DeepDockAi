@@ -90,13 +90,13 @@ module.exports = (io) => {
       const allowedFields = [
         'name', 'pdb_id', 'uniprot_id', 'description', 'sequence', 'prepared_sequence',
         'preparation_status', 'preparation_settings', 'resolution', 'method', 'chains', 'residues',
-        'selected_chains', 'pockets', 'selected'
+        'selected_chains', 'pockets', 'selected', 'pocket_ids'
       ];
       
       allowedFields.forEach(field => {
         if (req.body[field] !== undefined) {
           updateFields.push(`${field} = ?`);
-          if (['preparation_settings', 'selected_chains', 'pockets'].includes(field)) {
+          if (['preparation_settings', 'selected_chains', 'pockets', 'pocket_ids'].includes(field)) {
             updateValues.push(JSON.stringify(req.body[field]));
           } else {
             updateValues.push(req.body[field]);

@@ -10,9 +10,13 @@ import Viewer3DModal from './Viewer3DModal';
 interface PocketDetectionViewProps {
   protein: Protein;
   onViewPocket: (pocket: any) => void;
+  selectedPocketIds?: string[];
+  onSelectPocket?: (pocketId: string) => void;
+  onSelectAll?: (checked: boolean) => void;
+  pocketSelectionEnabled?: boolean;
 }
 
-const PocketDetectionView: React.FC<PocketDetectionViewProps> = ({ protein, onViewPocket }) => {
+const PocketDetectionView: React.FC<PocketDetectionViewProps> = ({ protein, onViewPocket, selectedPocketIds = [], onSelectPocket, onSelectAll, pocketSelectionEnabled = true }) => {
   const [selectedPocket, setSelectedPocket] = useState<any | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -31,6 +35,8 @@ const PocketDetectionView: React.FC<PocketDetectionViewProps> = ({ protein, onVi
       </Card>
     );
   }
+
+  const allSelected = protein.pockets.length > 0 && selectedPocketIds.length === protein.pockets.length;
 
   return (
     <>
@@ -55,6 +61,15 @@ const PocketDetectionView: React.FC<PocketDetectionViewProps> = ({ protein, onVi
                 <TableHead>Residues</TableHead>
                 <TableHead>Surface Points</TableHead>
                 <TableHead>Actions</TableHead>
+                <TableHead>
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={e => onSelectAll && onSelectAll(e.target.checked)}
+                    aria-label="Select all pockets"
+                    disabled={!pocketSelectionEnabled}
+                  />
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -103,6 +118,15 @@ const PocketDetectionView: React.FC<PocketDetectionViewProps> = ({ protein, onVi
                     >
                       <Eye className="h-4 w-4" />
                     </Button>
+                  </TableCell>
+                  <TableCell>
+                    <input
+                      type="checkbox"
+                      checked={selectedPocketIds.includes(pocket.id)}
+                      onChange={() => onSelectPocket && onSelectPocket(pocket.id)}
+                      aria-label={`Select pocket ${pocket.id}`}
+                      disabled={!pocketSelectionEnabled}
+                    />
                   </TableCell>
                 </TableRow>
               ))}

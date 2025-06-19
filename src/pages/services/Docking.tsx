@@ -120,7 +120,14 @@ const Docking = () => {
                       readyProteins.map(protein => (
                         <div key={protein.id} className="flex items-center space-x-2">
                           <CheckCircle className="h-4 w-4 text-green-600" />
-                          <span className="text-sm">{protein.name}</span>
+                          <span className="text-sm">
+                            {protein.name}
+                            {protein.pocket_ids && protein.pocket_ids.length > 0 && (
+                              <span className="ml-2 text-xs text-blue-600">
+                                ({protein.pocket_ids.length} pocket{protein.pocket_ids.length > 1 ? 's' : ''} selected)
+                              </span>
+                            )}
+                          </span>
                         </div>
                       ))
                     )}

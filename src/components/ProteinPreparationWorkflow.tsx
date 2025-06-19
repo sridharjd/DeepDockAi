@@ -46,6 +46,9 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
     detect_pockets: true
   });
 
+  // Add state for selected pockets per protein
+  const [selectedPocketsByProtein, setSelectedPocketsByProtein] = useState<Record<string, string[]>>({});
+
   const { data: proteins, isLoading } = useProteins();
   const createProteinMutation = useCreateProtein();
   const updateProteinMutation = useUpdateProtein();
@@ -279,6 +282,32 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
         description: error.message || "Failed to delete proteins",
       });
     }
+  };
+
+  // Handler for selecting/unselecting a pocket
+  const handleSelectPocket = (proteinId: string, pocketId: string) => {
+    setSelectedPocketsByProtein(prev => {
+      const selected = prev[proteinId] || [];
+      const isSelected = selected.includes(pocketId);
+      const newSelected = isSelected
+        ? selected.filter(id => id !== pocketId)
+        : [...selected, pocketId];
+      return {
+        ...prev,
+        [proteinId]: newSelected
+      };
+    });
+  };
+
+  // Handler for select all pockets for a protein
+  const handleSelectAllPockets = (proteinId: string, checked: boolean) => {
+    setSelectedPocketsByProtein(prev => {
+      const protein = proteins?.find(p => p.id === proteinId);
+      return {
+        ...prev,
+        [proteinId]: checked && protein?.pockets ? protein.pockets.map(p => p.id) : []
+      };
+    });
   };
 
   const getStatusIcon = (status: string) => {
@@ -615,18 +644,19 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                         <Button 
                           variant="outline" 
                           size="sm" 
-                          onClick={() => {
+                          onClick={async () => {
                             const selectedReadyProteins = proteins?.filter(p => 
                               p.preparation_status === 'completed' && 
                               selectedProteins.includes(p.id)
                             ) || [];
                             if (selectedReadyProteins.length > 0) {
-                              selectedReadyProteins.forEach(protein => {
-                                updateProteinMutation.mutate({
+                              for (const protein of selectedReadyProteins) {
+                                const selectedPocketIds = selectedPocketsByProtein[protein.id] || [];
+                                await updateProteinMutation.mutateAsync({
                                   id: protein.id,
-                                  data: { selected: true }
+                                  data: { selected: true, pocket_ids: selectedPocketIds }
                                 });
-                              });
+                              }
                               toast({
                                 title: "Success",
                                 description: `${selectedReadyProteins.length} protein(s) moved to docking`,
@@ -693,6 +723,10 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                                 });
                                 setViewerModalOpen(true);
                               }}
+                              selectedPocketIds={selectedPocketsByProtein[protein.id] || []}
+                              onSelectPocket={(pocketId) => handleSelectPocket(protein.id, pocketId)}
+                              onSelectAll={(checked) => handleSelectAllPockets(protein.id, checked)}
+                              pocketSelectionEnabled={selectedProteins.includes(protein.id)}
                             />
                           )}
                         </div>

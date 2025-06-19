@@ -56,6 +56,8 @@ export interface Protein {
   organization_id?: string;
   created_at: string;
   updated_at: string;
+  pocket_id?: string;
+  pocket_ids?: string[];
 }     
 
 export const useProteins = () => {
