@@ -5,6 +5,80 @@ const { v4: uuidv4 } = require('uuid');
 const authenticateToken = require('../middleware/auth');
 const { pool } = require('../config/database');
 
+function runVinaAndHandle(
+  vinaCommand,
+  cwd,
+  logFilePath,
+  outputFilePath,
+  protein,
+  ligand,
+  combinationId,
+  pocketId
+) {
+  return new Promise((resolve) => {
+    const { parentPort } = require('worker_threads');
+    const { spawn } = require('child_process');
+    const fs = require('fs');
+
+    let vinaStdout = '';
+    let vinaStderr = '';
+    const vinaProcess = spawn(vinaCommand[0], vinaCommand.slice(1), { cwd });
+    vinaProcess.stdout.on('data', (data) => { vinaStdout += data.toString(); });
+    vinaProcess.stderr.on('data', (data) => { vinaStderr += data.toString(); });
+
+    vinaProcess.on('close', (code) => {
+      console.log('[dockingWorker][DEBUG] Vina process exited with code:', code);
+      console.log('[dockingWorker][DEBUG] Vina stdout:', vinaStdout);
+      console.log('[dockingWorker][DEBUG] Vina stderr:', vinaStderr);
+
+      let logContent = '';
+      try {
+        logContent = fs.readFileSync(logFilePath, 'utf8');
+      } catch (e) {
+        console.log('[dockingWorker][DEBUG] Failed to read log file:', e.message);
+      }
+      const bindingAffinityMatch = logContent.match(/\n-?\d+\.\d+\s+-?\d+\.\d+\s+-?\d+\.\d+/);
+      const bindingAffinity = bindingAffinityMatch ? parseFloat(bindingAffinityMatch[0].trim().split(/\s+/)[0]) : null;
+
+      // Simple parsing for poses
+      const poses = [];
+      const poseMatches = logContent.matchAll(/\n(-?\d+\.\d+)\s+(-?\d+\.\d+)\s+(-?\d+\.\d+)/g);
+      let poseRank = 1;
+      for (const match of poseMatches) {
+        if (poseRank > 1) {
+          poses.push({
+            rank: poseRank - 1,
+            binding_affinity: parseFloat(match[1]),
+            rmsd: parseFloat(match[2]),
+            ligand_efficiency: parseFloat(match[3]),
+            pose_file_path: outputFilePath,
+            protein_id: protein.id,
+            ligand_id: ligand.id,
+            pocket_id: pocketId
+          });
+        }
+        poseRank++;
+      }
+
+      parentPort.postMessage({
+        type: 'progress',
+        combinationId,
+        progress: 100,
+        step: 'completed',
+        message: `Docking completed for ${protein.name}${pocketId ? ` (pocket ${pocketId})` : ''} and ${ligand.name}`,
+        binding_affinity: bindingAffinity,
+        poses: poses,
+        pocket_id: pocketId
+      });
+
+      // Clean up output/log files for this run
+      try { fs.unlinkSync(logFilePath); } catch (e) { console.log('[dockingWorker][DEBUG] Failed to delete logFilePath:', e.message); }
+      try { fs.unlinkSync(outputFilePath); } catch (e) { console.log('[dockingWorker][DEBUG] Failed to delete outputFilePath:', e.message); }
+      resolve();
+    });
+  });
+}
+
 module.exports = (io) => {
   const router = express.Router();
   
@@ -66,36 +140,77 @@ module.exports = (io) => {
       // Create job combinations
       const combinationsData = [];
       for (const protein of proteins) {
+        const pockets = Array.isArray(protein.pockets) ? protein.pockets : [];
+        const pocket_ids = Array.isArray(protein.pocket_ids) ? protein.pocket_ids : [];
         for (const ligand of ligands) {
-          const [result] = await pool.execute(
-            `INSERT INTO job_combinations (
-              job_id, protein_id, ligand_id, status, progress
-            ) VALUES (?, ?, ?, 'pending', 0)`,
-            [jobId, protein.id, ligand.id]
-          );
-          
-          const [insertedCombination] = await pool.execute(
-            `SELECT id FROM job_combinations WHERE job_id = ? AND protein_id = ? AND ligand_id = ?`,
-            [jobId, protein.id, ligand.id]
-          );
-
-          if (insertedCombination.length > 0) {
-            combinationsData.push({
-              id: insertedCombination[0].id,
-              protein: {
-                id: protein.id,
-                name: protein.name,
-                prepared_pdb_path: protein.prepared_pdb_path,
-                prepared_pdbqt_path: protein.prepared_pdbqt_path,
-                grid_settings: protein.grid_settings
-              },
-              ligands: [{
-                id: ligand.id,
-                name: ligand.name,
-                prepared_smiles: ligand.prepared_smiles,
-                prepared_pdbqt_path: ligand.prepared_pdbqt_path
-              }]
-            });
+          if (pocket_ids.length > 0 && pockets.length > 0) {
+            for (const pocketId of pocket_ids) {
+              const pocket = pockets.find(p => p.id === pocketId);
+              if (!pocket) continue;
+              const [result] = await pool.execute(
+                `INSERT INTO job_combinations (
+                  job_id, protein_id, ligand_id, pocket_id, status, progress
+                ) VALUES (?, ?, ?, ?, 'pending', 0)`,
+                [jobId, protein.id, ligand.id, pocketId]
+              );
+              const [insertedCombination] = await pool.execute(
+                `SELECT id FROM job_combinations WHERE job_id = ? AND protein_id = ? AND ligand_id = ? AND pocket_id = ?`,
+                [jobId, protein.id, ligand.id, pocketId]
+              );
+              if (insertedCombination.length > 0) {
+                combinationsData.push({
+                  id: insertedCombination[0].id,
+                  protein: {
+                    id: protein.id,
+                    name: protein.name,
+                    prepared_pdb_path: protein.prepared_pdb_path,
+                    prepared_pdbqt_path: protein.prepared_pdbqt_path,
+                    grid_settings: protein.grid_settings,
+                    pocket,
+                  },
+                  ligands: [{
+                    id: ligand.id,
+                    name: ligand.name,
+                    prepared_smiles: ligand.prepared_smiles,
+                    prepared_pdbqt_path: ligand.prepared_pdbqt_path
+                  }],
+                  pocket_id: pocketId,
+                  pocket
+                });
+              }
+            }
+          } else {
+            // fallback: global grid
+            const [result] = await pool.execute(
+              `INSERT INTO job_combinations (
+                job_id, protein_id, ligand_id, status, progress
+              ) VALUES (?, ?, ?, 'pending', 0)`,
+              [jobId, protein.id, ligand.id]
+            );
+            const [insertedCombination] = await pool.execute(
+              `SELECT id FROM job_combinations WHERE job_id = ? AND protein_id = ? AND ligand_id = ?`,
+              [jobId, protein.id, ligand.id]
+            );
+            if (insertedCombination.length > 0) {
+              combinationsData.push({
+                id: insertedCombination[0].id,
+                protein: {
+                  id: protein.id,
+                  name: protein.name,
+                  prepared_pdb_path: protein.prepared_pdb_path,
+                  prepared_pdbqt_path: protein.prepared_pdbqt_path,
+                  grid_settings: protein.grid_settings,
+                },
+                ligands: [{
+                  id: ligand.id,
+                  name: ligand.name,
+                  prepared_smiles: ligand.prepared_smiles,
+                  prepared_pdbqt_path: ligand.prepared_pdbqt_path
+                }],
+                pocket_id: null,
+                pocket: null
+              });
+            }
           }
         }
       }
@@ -133,23 +248,81 @@ module.exports = (io) => {
                  WHERE id = ?`,
                 [message.progress || 0, newStatus, message.combinationId]
               );
+
+              // If docking completed, update docking_results table with best affinity and output file path
+              if (newStatus === 'completed' && message.binding_affinity !== undefined && message.poses && message.poses.length > 0) {
+                const bestPose = message.poses[0];
+                // Upsert docking_results row for this combination
+                await pool.execute(
+                  `INSERT INTO docking_results (id, job_id, protein_id, ligand_id, pocket_id, status, progress, binding_affinity, output_pdbqt, pose_data, docking_settings, created_by, completed_at, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, 'completed', 100, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())
+                   ON DUPLICATE KEY UPDATE 
+                     status = 'completed',
+                     progress = 100,
+                     binding_affinity = VALUES(binding_affinity),
+                     output_pdbqt = VALUES(output_pdbqt),
+                     pose_data = VALUES(pose_data),
+                     docking_settings = VALUES(docking_settings),
+                     completed_at = NOW(),
+                     updated_at = NOW()`,
+                  [
+                    message.combinationId,
+                    jobId,
+                    bestPose.protein_id,
+                    bestPose.ligand_id,
+                    bestPose.pocket_id || null,
+                    bestPose.binding_affinity,
+                    bestPose.pose_file_path,
+                    JSON.stringify(message.poses),
+                    JSON.stringify({}), // Optionally store docking_settings
+                    req.user.id
+                  ]
+                );
+              }
+            }
+
+            // Check if all combinations are completed
+            const [combinations] = await pool.execute(
+              `SELECT COUNT(*) as total,
+                      SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed
+               FROM job_combinations 
+               WHERE job_id = ?`,
+              [jobId]
+            );
+            const totalCombinations = Number(combinations[0].total);
+            const completedCombinations = Number(combinations[0].completed);
+
+            if (totalCombinations === completedCombinations) {
+              // Update main job status
+              await pool.execute(
+                `UPDATE jobs 
+                 SET status = 'completed',
+                     progress = 100,
+                     completed_at = NOW(),
+                     updated_at = NOW()
+                 WHERE id = ?`,
+                [jobId]
+              );
+              console.log(`[Docking Route] All combinations completed for job ${jobId}. Setting main job status to 'completed'.`);
+              // Emit completion event
+              io.emit('docking_completed', { jobId });
             }
 
             // Calculate overall job progress
-            const [combinations] = await pool.execute(
+            const [progressCombinations] = await pool.execute(
               `SELECT AVG(progress) as avg_progress 
                FROM job_combinations 
                WHERE job_id = ?`,
               [jobId]
             );
 
-            const overallProgress = Math.round(combinations[0].avg_progress || 0);
+            const overallProgress = Math.round(progressCombinations[0].avg_progress || 0);
 
             // Update main job progress
             await pool.execute(
               `UPDATE jobs 
                SET progress = ?,
-                   status = 'running',
+                   status = CASE WHEN status = 'completed' THEN 'completed' ELSE 'running' END,
                    updated_at = NOW()
                WHERE id = ?`,
               [overallProgress, jobId]

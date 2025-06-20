@@ -186,8 +186,18 @@ def prepare_with_pdbfixer(input_file: str, output_file: str, settings: Dict[str,
         logger.error(f"Error in protein preparation: {str(e)}")
         raise
 
+def filter_pdbqt_for_vina(pdbqt_path: str):
+    """Remove any lines not starting with ATOM, HETATM, ENDMDL, or END."""
+    allowed = ('ATOM', 'HETATM', 'ENDMDL', 'END')
+    with open(pdbqt_path, 'r') as f:
+        lines = f.readlines()
+    with open(pdbqt_path, 'w') as f:
+        for line in lines:
+            if line[:6].strip() in allowed:
+                f.write(line)
+
 def convert_to_pdbqt_with_fallback(prepared_pdb_path: str, pdbqt_path: str) -> None:
-    """Convert PDB file to PDBQT format using OpenBabel Python API, fallback to CLI if needed."""
+    """Convert PDB file to PDBQT format using OpenBabel Python API, fallback to CLI if needed. Ensures Vina-ready output (only ATOM/HETATM, hydrogens, charges, no extra records)."""
     import shutil
     import subprocess
     logger.info(f"Converting PDB to PDBQT using OpenBabel Python API: {prepared_pdb_path}")
@@ -198,6 +208,9 @@ def convert_to_pdbqt_with_fallback(prepared_pdb_path: str, pdbqt_path: str) -> N
         from openbabel import openbabel
         obConversion = openbabel.OBConversion()
         obConversion.SetInAndOutFormats("pdb", "pdbqt")
+        # Add options for hydrogens and partial charges (no gen3d)
+        obConversion.AddOption("h", obConversion.OUTOPTIONS)  # Add hydrogens
+        obConversion.AddOption("p", obConversion.OUTOPTIONS)  # Write partial charges
         mol = openbabel.OBMol()
         if not obConversion.ReadFile(mol, prepared_pdb_path):
             raise Exception(f"Failed to read PDB file: {prepared_pdb_path}")
@@ -210,12 +223,13 @@ def convert_to_pdbqt_with_fallback(prepared_pdb_path: str, pdbqt_path: str) -> N
         if not obConversion.WriteFile(mol, pdbqt_path):
             raise Exception(f"Failed to write PDBQT file: {pdbqt_path}")
         logger.info(f"Successfully converted to PDBQT with OpenBabel Python API: {pdbqt_path}")
+        filter_pdbqt_for_vina(pdbqt_path)
         return
     except Exception as e:
         logger.error(f"OpenBabel Python API failed: {str(e)}. Falling back to CLI.")
     # Fallback to CLI
     try:
-        # Try to use 'obabel' from PATH
+        # Try to use 'obabel' from PATH, do NOT use --gen3d
         cmd = [
             'obabel',
             prepared_pdb_path,
@@ -231,6 +245,7 @@ def convert_to_pdbqt_with_fallback(prepared_pdb_path: str, pdbqt_path: str) -> N
         if not os.path.exists(pdbqt_path) or os.path.getsize(pdbqt_path) == 0:
             raise Exception("OpenBabel CLI did not create output file or file is empty")
         logger.info(f"Successfully converted to PDBQT with OpenBabel CLI: {pdbqt_path}")
+        filter_pdbqt_for_vina(pdbqt_path)
     except Exception as e:
         logger.error(f"Both OpenBabel Python API and CLI failed: {str(e)}")
         raise
@@ -482,7 +497,7 @@ def process_protein(protein_data: Dict[str, Any], settings: Dict[str, Any]) -> D
 
             # Get the backend directory (parent of python directory)
             backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            
+
             return {
                 "status": "success",
                 "protein_id": protein_id,
