@@ -139,94 +139,58 @@ module.exports = (io) => {
 
       // Create job combinations
       const combinationsData = [];
+      const combinationPlaceholders = [];
+      const combinationValues = [];
+
       for (const protein of proteins) {
-        const pockets = Array.isArray(protein.pockets) ? protein.pockets : [];
-        const pocket_ids = Array.isArray(protein.pocket_ids) ? protein.pocket_ids : [];
+        const pocketIds = protein.pocket_ids || [];
         for (const ligand of ligands) {
-          if (pocket_ids.length > 0 && pockets.length > 0) {
-            for (const pocketId of pocket_ids) {
-              const pocket = pockets.find(p => p.id === pocketId);
-              if (!pocket) continue;
-              const [result] = await pool.execute(
-                `INSERT INTO job_combinations (
-                  job_id, protein_id, ligand_id, pocket_id, status, progress
-                ) VALUES (?, ?, ?, ?, 'pending', 0)`,
-                [jobId, protein.id, ligand.id, pocketId]
-              );
-              const [insertedCombination] = await pool.execute(
-                `SELECT id FROM job_combinations WHERE job_id = ? AND protein_id = ? AND ligand_id = ? AND pocket_id = ?`,
-                [jobId, protein.id, ligand.id, pocketId]
-              );
-              if (insertedCombination.length > 0) {
-                combinationsData.push({
-                  id: insertedCombination[0].id,
-                  protein: {
-                    id: protein.id,
-                    name: protein.name,
-                    prepared_pdb_path: protein.prepared_pdb_path,
-                    prepared_pdbqt_path: protein.prepared_pdbqt_path,
-                    grid_settings: protein.grid_settings,
-                    pocket,
-                  },
-                  ligands: [{
-                    id: ligand.id,
-                    name: ligand.name,
-                    prepared_smiles: ligand.prepared_smiles,
-                    prepared_pdbqt_path: ligand.prepared_pdbqt_path
-                  }],
-                  pocket_id: pocketId,
-                  pocket
-                });
-              }
+          if (pocketIds.length > 0) {
+            for (const pocketId of pocketIds) {
+              combinationPlaceholders.push('(?, ?, ?, ?, ?)');
+              combinationValues.push(uuidv4(), jobId, protein.id, ligand.id, pocketId);
             }
           } else {
-            // fallback: global grid
-            const [result] = await pool.execute(
-              `INSERT INTO job_combinations (
-                job_id, protein_id, ligand_id, status, progress
-              ) VALUES (?, ?, ?, 'pending', 0)`,
-              [jobId, protein.id, ligand.id]
-            );
-            const [insertedCombination] = await pool.execute(
-              `SELECT id FROM job_combinations WHERE job_id = ? AND protein_id = ? AND ligand_id = ?`,
-              [jobId, protein.id, ligand.id]
-            );
-            if (insertedCombination.length > 0) {
-              combinationsData.push({
-                id: insertedCombination[0].id,
-                protein: {
-                  id: protein.id,
-                  name: protein.name,
-                  prepared_pdb_path: protein.prepared_pdb_path,
-                  prepared_pdbqt_path: protein.prepared_pdbqt_path,
-                  grid_settings: protein.grid_settings,
-                },
-                ligands: [{
-                  id: ligand.id,
-                  name: ligand.name,
-                  prepared_smiles: ligand.prepared_smiles,
-                  prepared_pdbqt_path: ligand.prepared_pdbqt_path
-                }],
-                pocket_id: null,
-                pocket: null
-              });
-            }
+            // Global docking: insert NULL for pocket_id
+            combinationPlaceholders.push('(?, ?, ?, ?, ?)');
+            combinationValues.push(uuidv4(), jobId, protein.id, ligand.id, null);
           }
         }
       }
 
+      if (combinationPlaceholders.length > 0) {
+        const insertCombinationsSql = `
+          INSERT INTO job_combinations (id, job_id, protein_id, ligand_id, pocket_id)
+          VALUES ${combinationPlaceholders.join(', ')}
+        `;
+        await pool.execute(insertCombinationsSql, combinationValues);
+      }
+      
+      const [combinations] = await pool.execute(
+        `SELECT
+          jc.id,
+          p.id as protein_id, p.name as protein_name, p.prepared_pdbqt_path as protein_pdbqt_path, p.pockets as protein_pockets,
+          l.id as ligand_id, l.name as ligand_name, l.prepared_pdbqt_path as ligand_pdbqt_path,
+          jc.pocket_id
+         FROM job_combinations jc
+         JOIN proteins p ON jc.protein_id = p.id
+         JOIN ligands l ON jc.ligand_id = l.id
+         WHERE jc.job_id = ?`,
+        [jobId]
+      );
+      
       // Emit job start event
       io.emit('docking_started', { 
         jobId,
         jobName,
-        totalCombinations: combinationsData.length
+        totalCombinations: combinations.length
       });
 
       // Create worker to run docking
       const worker = new Worker(path.join(__dirname, '../workers/dockingWorker.js'), {
         workerData: {
           jobId,
-          combinations: combinationsData,
+          combinations: combinations,
           docking_settings: docking_settings || {}
         }
       });

@@ -5,106 +5,90 @@ const path = require('path');
 const { protein, preparation_settings } = workerData;
 
 async function run() {
-  console.log('[Python Worker] Starting protein processing');
-  console.log('[Python Worker] Protein data:', JSON.stringify(protein, null, 2));
-  console.log('[Python Worker] Preparation settings:', JSON.stringify(preparation_settings, null, 2));
-
   try {
-    const pythonScript = path.join(__dirname, '../python/protein_processor.py');
-    console.log('[Python Worker] Python script path:', pythonScript);
+    // Correct path for MGLTools Python
+    const pythonExecutable = "C:\\Program Files (x86)\\MGLTools-1.5.7\\python.exe";
+    const scriptPath = path.join(__dirname, '..', 'python', 'protein_processor.py');
     
-    // Ensure pocket detection is enabled
-    const settings = {
-      ...preparation_settings,
-      detect_pockets: true
-    };
+    console.log(`[Python Worker] Starting protein processing for ${protein.id}`);
+    console.log(`[Python Worker] Using Python: ${pythonExecutable}`);
+    console.log(`[Python Worker] Script: ${scriptPath}`);
     
-    // Prepare input data
-    const inputData = {
-      protein_data: protein,
-      preparation_settings: settings
-    };
-    
-    console.log('[Python Worker] Spawning Python process');
-    // Spawn Python process
-    const pythonProcess = spawn('C:\\Users\\mukes\\miniconda3\\envs\\openbabel_env\\python.exe', [
-      pythonScript
-    ], {
+    const pythonProcess = spawn(pythonExecutable, [scriptPath], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         ...process.env,
-        CONDA_PREFIX: 'C:\\Users\\mukes\\miniconda3\\envs\\openbabel_env'
+        PYTHONPATH: process.env.PYTHONPATH || ''
       }
     });
-
+    
     let stdout = '';
     let stderr = '';
-
-    pythonProcess.stdout.on('data', (data) => {
+    
+    pythonProcess.stdout.on('data', (data) => { 
       const output = data.toString();
-      console.log('[Python Worker] Python stdout:', output);
+      console.log(`[Python Worker] stdout: ${output}`);
       stdout += output;
     });
-
-    pythonProcess.stderr.on('data', (data) => {
+    
+    pythonProcess.stderr.on('data', (data) => { 
       const error = data.toString();
-      console.error('[Python Worker] Python stderr:', error);
+      console.error(`[Python Worker] stderr: ${error}`);
       stderr += error;
     });
-
+    
     // Write input data to Python process stdin
-    pythonProcess.stdin.write(JSON.stringify(inputData));
+    const inputData = JSON.stringify({ protein_data: protein, preparation_settings });
+    console.log(`[Python Worker] Sending input data:`, inputData);
+    pythonProcess.stdin.write(inputData);
     pythonProcess.stdin.end();
-
+    
     pythonProcess.on('close', (code) => {
       console.log(`[Python Worker] Python process exited with code ${code}`);
+      
+      if (code !== 0) {
+        console.error(`[Python Worker] Python process failed with code ${code}`);
+        console.error(`[Python Worker] stderr: ${stderr}`);
+        parentPort.postMessage({ 
+          status: 'error', 
+          error: `Python process failed with code ${code}: ${stderr}` 
+        });
+        return;
+      }
+      
+      if (stderr) {
+        console.warn(`[Python Worker] Python process completed with warnings: ${stderr}`);
+      }
+      
       try {
-        if (code !== 0) {
-          console.error('[Python Worker] Python process failed:', stderr);
-          throw new Error(`Python process exited with code ${code}: ${stderr}`);
-        }
-
-        // Parse the JSON result from Python
-        console.log('[Python Worker] Parsing Python output');
         const result = JSON.parse(stdout.trim());
-        console.log('[Python Worker] Processing result:', result);
-        
-        // Validate pocket detection results
-        if (result.status === 'success' && (!result.pockets || result.pockets.length === 0)) {
-          throw new Error('Pocket detection failed: No pockets detected');
-        }
-        
+        console.log(`[Python Worker] Successfully parsed result:`, result);
         parentPort.postMessage(result);
-      } catch (error) {
-        console.error('[Python Worker] Error processing Python output:', error);
-        parentPort.postMessage({
-          status: 'error',
-          error: error.message,
-          analysis: {},
-          validation: { is_valid: false, errors: [error.message], warnings: [] }
+      } catch (e) {
+        console.error(`[Python Worker] Failed to parse JSON output:`, e);
+        console.error(`[Python Worker] Raw stdout:`, stdout);
+        parentPort.postMessage({ 
+          status: 'error', 
+          error: `Invalid JSON from Python: ${e.message}. Output: ${stdout}` 
         });
       }
     });
-
+    
     pythonProcess.on('error', (error) => {
-      console.error('[Python Worker] Failed to start Python process:', error);
-      parentPort.postMessage({
-        status: 'error',
-        error: `Failed to start Python process: ${error.message}`,
-        analysis: {},
-        validation: { is_valid: false, errors: [error.message], warnings: [] }
+      console.error(`[Python Worker] Failed to start Python process:`, error);
+      parentPort.postMessage({ 
+        status: 'error', 
+        error: `Failed to start Python process: ${error.message}` 
       });
     });
-
+    
   } catch (error) {
-    console.error('[Python Worker] Worker error:', error);
-    parentPort.postMessage({
-      status: 'error',
-      error: error.message,
-      analysis: {},
-      validation: { is_valid: false, errors: [error.message], warnings: [] }
+    console.error(`[Python Worker] Worker error:`, error);
+    parentPort.postMessage({ 
+      status: 'error', 
+      error: error.message 
     });
   }
 }
 
-run();
+run(); 

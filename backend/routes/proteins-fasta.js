@@ -1,9 +1,10 @@
-
 const express = require('express');
-const router = express.Router();
+const axios = require('axios');
 const authenticateToken = require('../middleware/auth');
 
-// Fetch FASTA sequence from RCSB PDB (server-side to avoid CORS)
+const router = express.Router();
+
+// Fetch FASTA sequence from RCSB PDB
 router.get('/fetch-fasta/:pdbId', authenticateToken, async (req, res) => {
   try {
     const { pdbId } = req.params;
@@ -12,36 +13,46 @@ router.get('/fetch-fasta/:pdbId', authenticateToken, async (req, res) => {
       return res.status(400).json({ error: 'Invalid PDB ID format' });
     }
 
-    // Fetch FASTA sequence from RCSB
-    const response = await fetch(`https://www.rcsb.org/fasta/entry/${pdbId.toLowerCase()}`);
+    // Fetch FASTA from RCSB PDB
+    const url = `https://data.rcsb.org/rest/v1/core/entry/${pdbId}/sequence`;
+    const response = await axios.get(url);
     
-    if (!response.ok) {
-      throw new Error(`Failed to fetch FASTA for PDB ID ${pdbId}`);
+    if (response.status !== 200) {
+      return res.status(404).json({ error: `PDB ID ${pdbId} not found` });
     }
 
-    const fastaText = await response.text();
-    
-    if (!fastaText || fastaText.includes('Not Found')) {
-      return res.status(404).json({ error: `No FASTA sequence found for PDB ID ${pdbId}` });
+    const data = response.data;
+    if (!data || !data.entity_poly_seq) {
+      return res.status(404).json({ error: `No sequence found for PDB ID ${pdbId}` });
     }
 
-    // Parse FASTA to extract sequence
-    const lines = fastaText.split('\n');
-    const sequence = lines.slice(1).join('').replace(/\s/g, '');
+    // Extract sequence from the response
+    let sequence = '';
+    if (data.entity_poly_seq && data.entity_poly_seq.length > 0) {
+      // Get the first entity's sequence
+      const firstEntity = data.entity_poly_seq[0];
+      if (firstEntity && firstEntity.mon_id) {
+        sequence = firstEntity.mon_id.join('');
+      }
+    }
+
+    if (!sequence) {
+      return res.status(404).json({ error: `No valid sequence found for PDB ID ${pdbId}` });
+    }
 
     res.json({
-      pdb_id: pdbId.toUpperCase(),
-      sequence: sequence,
-      fasta: fastaText
+      pdb_id: pdbId,
+      sequence: sequence
     });
 
   } catch (error) {
-    console.error('FASTA fetch error:', error);
-    res.status(500).json({ 
-      error: 'Failed to fetch FASTA sequence',
-      details: error.message 
-    });
+    console.error('Error fetching FASTA:', error);
+    if (error.response && error.response.status === 404) {
+      res.status(404).json({ error: `PDB ID ${req.params.pdbId} not found` });
+    } else {
+      res.status(500).json({ error: 'Failed to fetch FASTA sequence' });
+    }
   }
 });
 
-module.exports = router;
+module.exports = router; 

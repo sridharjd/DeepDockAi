@@ -14,6 +14,18 @@ module.exports = (io) => {
     port: process.env.DB_PORT || 3306,
   };
 
+  // Helper function to safely parse JSON
+  const safeJsonParse = (value, defaultValue = null) => {
+    if (!value || value === 'null') return defaultValue;
+    if (typeof value === 'object') return value;
+    try {
+      return JSON.parse(value);
+    } catch (error) {
+      console.warn('Failed to parse JSON:', value, error.message);
+      return defaultValue;
+    }
+  };
+
   // Get all proteins for authenticated user
   router.get('/', authenticateToken, async (req, res) => {
     try {
@@ -22,8 +34,19 @@ module.exports = (io) => {
         'SELECT * FROM proteins WHERE created_by = ? ORDER BY created_at DESC',
         [req.user.id]
       );
+      
+      // Convert snake_case to camelCase for frontend compatibility
+      const proteins = rows.map(row => ({
+        ...row,
+        preparationSettings: safeJsonParse(row.preparation_settings, {}),
+        preparation_status_details: safeJsonParse(row.preparation_status_details, {}),
+        selected_chains: safeJsonParse(row.selected_chains, []),
+        pockets: safeJsonParse(row.pockets, []),
+        pocket_ids: safeJsonParse(row.pocket_ids, [])
+      }));
+      
       await pool.end();
-      res.json(rows);
+      res.json(proteins);
     } catch (error) {
       console.error('Get proteins error:', error);
       res.status(500).json({ error: 'Failed to fetch proteins' });
@@ -44,12 +67,7 @@ module.exports = (io) => {
         sequence = null,
         prepared_sequence = null,
         preparation_status = 'pending',
-        preparation_settings = {},
-        resolution = null,
-        method = null,
-        chains = null,
-        residues = null,
-        selected_chains = [],
+        preparationSettings = {}, // Frontend sends camelCase
         pockets = [],
         selected = false
       } = req.body;
@@ -57,15 +75,11 @@ module.exports = (io) => {
       const [result] = await pool.execute(
         `INSERT INTO proteins (
           id, name, pdb_id, uniprot_id, description, sequence, prepared_sequence,
-          preparation_status, preparation_settings, resolution, method, chains, residues,
-          selected_chains, pockets, selected, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          preparation_status, preparation_settings, pockets, selected, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
         [
           proteinId, name, pdb_id, uniprot_id, description, sequence, prepared_sequence,
-          preparation_status, JSON.stringify(preparation_settings), resolution, method, chains, residues,
-          JSON.stringify(selected_chains), JSON.stringify(pockets), selected, req.user.id,
-          new Date().toISOString().slice(0, 19).replace('T', ' '),
-          new Date().toISOString().slice(0, 19).replace('T', ' ')
+          preparation_status, JSON.stringify(preparationSettings), JSON.stringify(pockets), selected, req.user.id
         ]
       );
 
@@ -86,23 +100,27 @@ module.exports = (io) => {
       const updateFields = [];
       const updateValues = [];
       
-      // Only include defined values to avoid undefined binding
       const allowedFields = [
         'name', 'pdb_id', 'uniprot_id', 'description', 'sequence', 'prepared_sequence',
-        'preparation_status', 'preparation_settings', 'resolution', 'method', 'chains', 'residues',
-        'selected_chains', 'pockets', 'selected', 'pocket_ids'
+        'preparation_status', 'preparation_settings', 'pockets', 'selected', 'pocket_ids'
       ];
       
       allowedFields.forEach(field => {
         if (req.body[field] !== undefined) {
           updateFields.push(`${field} = ?`);
-          if (['preparation_settings', 'selected_chains', 'pockets', 'pocket_ids'].includes(field)) {
+          if (['preparation_settings', 'pockets', 'pocket_ids'].includes(field)) {
             updateValues.push(JSON.stringify(req.body[field]));
           } else {
             updateValues.push(req.body[field]);
           }
         }
       });
+
+      // Handle preparationSettings (camelCase from frontend)
+      if (req.body.preparationSettings !== undefined) {
+        updateFields.push('preparation_settings = ?');
+        updateValues.push(JSON.stringify(req.body.preparationSettings));
+      }
 
       if (updateFields.length === 0) {
         await pool.end();
@@ -155,4 +173,4 @@ module.exports = (io) => {
   });
 
   return router;
-};
+}; 
