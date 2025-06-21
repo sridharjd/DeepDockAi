@@ -40,6 +40,7 @@ export interface DockingCombination {
   created_at: string;
   updated_at: string;
   poses?: DockingPose[];
+  pocket_id?: string;
 }
 
 export interface DockingPose {

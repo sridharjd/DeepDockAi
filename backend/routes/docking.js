@@ -553,10 +553,11 @@ module.exports = (io) => {
 
       // Get the combinations
       const [combinations] = await pool.execute(
-        `SELECT jc.*, p.name as protein_name, l.name as ligand_name
+        `SELECT jc.*, p.name as protein_name, l.name as ligand_name, dr.binding_affinity
          FROM job_combinations jc
          JOIN proteins p ON jc.protein_id = p.id
          JOIN ligands l ON jc.ligand_id = l.id
+         LEFT JOIN docking_results dr ON dr.id = jc.id
          WHERE jc.job_id = ?
          ORDER BY jc.created_at ASC`,
         [id]

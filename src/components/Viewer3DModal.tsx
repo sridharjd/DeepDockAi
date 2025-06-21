@@ -7,7 +7,7 @@ export interface Viewer3DModalProps {
   isOpen: boolean;
   onClose: () => void;
   data: any; // Allow any type for ligand/protein data
-  type: 'protein' | 'ligand';
+  type: 'protein' | 'ligand' | 'docked-complex';
   pocket?: any; // Optional pocket to visualize
 }
 
@@ -18,31 +18,56 @@ const BACKGROUND_COLORS = [
   { label: 'Blue', value: '#0a2540' },
 ];
 
-const PROTEIN_COLORS = [
-  { label: 'Chain', value: 'chainid' },
-  { label: 'Residue', value: 'residueindex' },
-  { label: 'Element', value: 'element' },
-  { label: 'Residue Type', value: 'resname' },
-  { label: 'Uniform', value: 'uniform' },
-  { label: 'Rainbow', value: 'rainbow' },
-  { label: 'Temperature', value: 'temperature' },
-];
+const REPRESENTATION_TYPES = {
+  protein: [
+    { label: 'Ribbon', value: 'ribbon' },
+    { label: 'Cartoon', value: 'cartoon' },
+    { label: 'Ball-and-Stick', value: 'ball+stick' },
+    { label: 'Space-Filling', value: 'spacefill' },
+    { label: 'Surface', value: 'surface' },
+    { label: 'Line', value: 'line' },
+    { label: 'Point', value: 'point' },
+  ],
+  ligand: [
+    { label: 'Ball-and-Stick', value: 'ball+stick' },
+    { label: 'Space-Filling', value: 'spacefill' },
+    { label: 'Line', value: 'line' },
+    { label: 'Point', value: 'point' },
+  ],
+  'docked-complex': [
+    { label: 'Ball-and-Stick', value: 'ball+stick' },
+    { label: 'Space-Filling', value: 'spacefill' },
+    { label: 'Line', value: 'line' },
+    { label: 'Point', value: 'point' },
+    { label: 'Surface', value: 'surface' },
+  ]
+};
 
-const REPRESENTATION_TYPES = [
-  { label: 'Ribbon', value: 'ribbon' },
-  { label: 'Cartoon', value: 'cartoon' },
-  { label: 'Ball-and-Stick', value: 'ball+stick' },
-  { label: 'Space-Filling', value: 'spacefill' },
-  { label: 'Surface', value: 'surface' },
-  { label: 'Line', value: 'line' },
-  { label: 'Point', value: 'point' },
-];
+const COLOR_TYPES = {
+  protein: [
+    { label: 'Chain', value: 'chainid' },
+    { label: 'Residue', value: 'residueindex' },
+    { label: 'Element', value: 'element' },
+    { label: 'Residue Type', value: 'resname' },
+    { label: 'Uniform', value: 'uniform' },
+    { label: 'Rainbow', value: 'rainbow' },
+    { label: 'Temperature', value: 'temperature' },
+  ],
+  ligand: [
+    { label: 'Element', value: 'element' },
+    { label: 'Uniform', value: 'uniform' },
+  ],
+  'docked-complex': [
+    { label: 'Element', value: 'element' },
+    { label: 'Uniform', value: 'uniform' },
+  ]
+};
 
 const MODAL_HEIGHT = '96vh';
 const CONTROLS_HEIGHT = 56; // px, adjust if needed
 const VIEWER_HEIGHT = `calc(${MODAL_HEIGHT} - 80px - ${CONTROLS_HEIGHT}px)`; // 80px for header
 
-const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
+const Viewer3DModal: React.FC<Viewer3DModalProps & { type: 'protein' | 'ligand' | 'docked-complex' }> = ({
   isOpen,
   onClose,
   data,
@@ -59,38 +84,38 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const createVisualization = async () => {
-    if (!user || !data?.id) {
-      setError('Authentication required or invalid data');
+    if (!user) {
+      setError('Authentication required');
       return;
     }
-
     setIsLoading(true);
     setError(null);
-
     try {
       const token = localStorage.getItem('auth_token');
-      const endpoint = `/api/visualization/${type}/${data.id}`;
-      
+      let endpoint = '';
+      let body: any = { output_format: 'html' };
+      if (type === 'docked-complex') {
+        if (!data?.combinationId) throw new Error('No combinationId provided');
+        endpoint = `/api/visualization/docked-complex/${data.combinationId}`;
+      } else {
+        if (!data?.id) throw new Error('No id provided');
+        endpoint = `/api/visualization/${type}/${data.id}`;
+        body.pocket = pocket || null;
+      }
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({
-          output_format: 'html',
-          pocket: pocket || null
-        })
+        body: JSON.stringify(body)
       });
-
       if (!response.ok) {
         const errorData = await response.json();
         throw new Error(errorData.error || 'Failed to create visualization');
       }
-
       const result = await response.json();
       setVisualizationData(result.visualization_data);
-      
     } catch (err: any) {
       setError(err.message || 'Failed to create visualization');
     } finally {
@@ -100,7 +125,7 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
 
   const getTitle = () => {
     const name = data?.name || data?.id || 'Unknown';
-    const typeLabel = type === 'protein' ? 'Protein' : 'Ligand';
+    const typeLabel = type === 'protein' ? 'Protein' : type === 'ligand' ? 'Ligand' : 'Docked Complex';
     return `${typeLabel} Structure: ${name}`;
   };
 
@@ -182,6 +207,10 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
     return () => window.removeEventListener('message', handler);
   }, [type, data?.id]);
 
+  // In the render, use the correct options for the current type
+  const repOptions = REPRESENTATION_TYPES[type] || REPRESENTATION_TYPES['protein'];
+  const colorOptions = COLOR_TYPES[type] || COLOR_TYPES['protein'];
+
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent style={{ maxWidth: '1200px', width: '90vw', height: MODAL_HEIGHT, padding: 0 }}>
@@ -201,7 +230,7 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
                 value={representationType}
                 onChange={e => setRepresentationType(e.target.value)}
               >
-                {REPRESENTATION_TYPES.map(opt => (
+                {repOptions.map(opt => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}
               </select>
@@ -214,7 +243,7 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
                 value={proteinColor}
                 onChange={e => setProteinColor(e.target.value)}
               >
-                {PROTEIN_COLORS.map(opt => (
+                {colorOptions.map(opt => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
                 ))}
               </select>

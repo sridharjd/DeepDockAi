@@ -100,7 +100,24 @@ function runVinaAndHandle(
 
       // Clean up output/log files for this run
       try { fs.unlinkSync(logFilePath); } catch (e) { console.log('[dockingWorker][DEBUG] Failed to delete logFilePath:', e.message); }
-      try { fs.unlinkSync(outputFilePath); } catch (e) { console.log('[dockingWorker][DEBUG] Failed to delete outputFilePath:', e.message); }
+      // Do NOT delete outputFilePath so it remains for visualization
+      // try { fs.unlinkSync(outputFilePath); } catch (e) { console.log('[dockingWorker][DEBUG] Failed to delete outputFilePath:', e.message); }
+
+      // Create combined PDBQT: prepared protein + top pose ligand
+      try {
+        const proteinContent = fs.readFileSync(protein.prepared_pdbqt_path, 'utf8');
+        const ligandContent = fs.readFileSync(outputFilePath, 'utf8');
+        // Extract first MODEL block from ligandContent
+        const modelMatch = ligandContent.match(/(MODEL[\s\S]*?ENDMDL)/);
+        const topPose = modelMatch ? modelMatch[1] : ligandContent;
+        const combinedContent = proteinContent + '\n' + topPose;
+        const combinedFileName = `combined_complex_${combinationId}${pocketId ? `_${pocketId}` : ''}.pdbqt`;
+        const combinedFilePath = path.join(path.dirname(outputFilePath), combinedFileName);
+        fs.writeFileSync(combinedFilePath, combinedContent, { mode: 0o666 });
+        debugLog('Combined protein + top pose ligand written to:', combinedFilePath);
+      } catch (e) {
+        console.error('[dockingWorker][DEBUG] Failed to create combined complex file:', e.message);
+      }
       resolve();
     });
   });

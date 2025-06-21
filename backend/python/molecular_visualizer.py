@@ -405,8 +405,8 @@ class MolecularVisualizer:
     
     def _create_ngl_html_embedded(self, pdb_content: str, title: str, molecule_type: str, 
                                  pockets: list = None, metadata: dict = None, highlight_pocket: dict = None) -> str:
-        """Create minimal NGL Viewer HTML content - clean 3D view only, with postMessage controls"""
-        
+        """Create minimal NGL Viewer HTML content - clean 3D view only, with postMessage controls
+        Supports all valid NGL representations and color schemes for protein, ligand, and docked-complex."""
         html_template = """
 <!DOCTYPE html>
 <html lang=\"en\">
@@ -445,11 +445,13 @@ class MolecularVisualizer:
                 document.getElementById('loading').innerHTML = 'Error loading structure';
             }});
         }});
+        // Add or update representation and color
         function addRepresentation(type, color) {{
             if (!structureComponent) return;
             structureComponent.reprList.slice().forEach(r => structureComponent.removeRepresentation(r));
             let params = {{ opacity: 1.0 }};
-            if (type === 'ball+stick' || type === 'spacefill' || type === 'line' || type === 'point') {{
+            // Handle color
+            if (['ball+stick','spacefill','line','point','surface','cartoon','ribbon'].includes(type)) {{
                 params.color = color;
             }} else if (color === 'uniform') {{
                 params.color = 'uniform';
@@ -457,6 +459,7 @@ class MolecularVisualizer:
             }} else {{
                 params.color = color;
             }}
+            // Handle representation-specific params
             switch(type) {{
                 case 'ball+stick':
                     params.radius = 0.18;
@@ -472,6 +475,13 @@ class MolecularVisualizer:
                     break;
                 case 'point':
                     params.size = 2;
+                    break;
+                case 'surface':
+                    params.opacity = 0.7;
+                    break;
+                case 'cartoon':
+                case 'ribbon':
+                    // No extra params
                     break;
             }}
             structureComponent.addRepresentation(type, params);
@@ -491,8 +501,8 @@ class MolecularVisualizer:
                 updateRepresentation();
             }}
             if (msg.type === 'ngl-set-representation' && structureComponent) {{
-                // Only allow valid ligand representations
-                if (['ball+stick','spacefill','line','point'].includes(msg.representation)) {{
+                // Accept all valid NGL representations
+                if (['ball+stick','spacefill','line','point','surface','cartoon','ribbon'].includes(msg.representation)) {{
                     currentRepresentation = msg.representation;
                     updateRepresentation();
                 }}

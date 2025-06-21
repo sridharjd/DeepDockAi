@@ -12,6 +12,11 @@ import { useProteins } from '@/hooks/useProteins';
 import { useLigands } from '@/hooks/useLigands';
 import { useDockingResults, useRunDocking, useCancelDocking } from '@/hooks/useDocking';
 import { formatDistanceToNow } from 'date-fns';
+import JobListSidebar from './JobListSidebar';
+import JobSummaryPanel from './JobSummaryPanel';
+import CombinationsTable from './CombinationsTable';
+import AnalysisToolbar from './AnalysisToolbar';
+import Viewer3DModal from '@/components/Viewer3DModal';
 
 const Docking = () => {
   const [dockingSettings, setDockingSettings] = useState({
@@ -75,6 +80,19 @@ const Docking = () => {
       case 'completed': return 'text-green-600';
       default: return 'text-gray-600';
     }
+  };
+
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [selectedCombination, setSelectedCombination] = useState<any | null>(null);
+  const [viewerModalOpen, setViewerModalOpen] = useState(false);
+  const [viewerCombinationId, setViewerCombinationId] = useState<string | null>(null);
+
+  const selectedJob = dockingResults?.find(j => j.id === selectedJobId) || dockingResults?.[0];
+
+  // Handler for 3D visualization of docked complex
+  const handleVisualize3D = (combination: any) => {
+    setViewerCombinationId(combination.id);
+    setViewerModalOpen(true);
   };
 
   return (
@@ -243,125 +261,33 @@ const Docking = () => {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <div className="space-y-4">
-                  {!dockingResults || dockingResults.length === 0 ? (
-                    <div className="text-center py-8 text-gray-500">
-                      No docking results yet. Run your first docking job to see results here.
-                    </div>
-                  ) : (
-                    dockingResults.map((job) => (
-                      <div key={job.id} className="border rounded-lg p-4 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <h3 className="font-semibold">
-                              {job.name}
-                            </h3>
-                            <p className="text-sm text-gray-500">
-                              Started {formatDistanceToNow(new Date(job.created_at), { addSuffix: true })}
-                            </p>
-                          </div>
-                          <div className="flex items-center space-x-2">
-                            <Badge className={getStatusColor(job.status)}>
-                              {getStatusIcon(job.status)}
-                              <span className="ml-1">{job.status.toUpperCase()}</span>
-                            </Badge>
-                          </div>
-                        </div>
-
-                        {job.status === 'running' && (
-                          <div className="space-y-2">
-                            <div className="flex justify-between text-sm">
-                              <span>Overall Progress</span>
-                              <span>{job.progress}%</span>
-                            </div>
-                            <Progress value={job.progress} className="w-full" />
-                            <p className="text-sm text-gray-500">
-                              ({job.completed_combinations || 0} / {job.total_combinations || 0} combinations completed)
-                            </p>
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              onClick={() => cancelDockingMutation.mutate(job.id)}
-                              className="w-full"
-                            >
-                              <StopCircle className="h-4 w-4 mr-2" />
-                              Cancel Docking Job
-                            </Button>
-                          </div>
-                        )}
-
-                        {job.status === 'completed' && (
-                          <div className="bg-green-50 border border-green-200 rounded p-3">
-                            <div className="flex items-center justify-between">
-                              <span className="text-sm font-medium">Job Completed:</span>
-                              <span className="text-lg font-bold text-green-700">
-                                All {job.total_combinations} combinations processed.
-                              </span>
-                            </div>
-                          </div>
-                        )}
-
-                        {job.status === 'failed' && job.error_message && (
-                          <div className="bg-red-50 border border-red-200 rounded p-3">
-                            <p className="text-sm text-red-700">Job Failed: {job.error_message}</p>
-                          </div>
-                        )}
-
-                        {job.combinations && job.combinations.length > 0 && (
-                          <div className="space-y-2 mt-4">
-                            <h4 className="font-semibold text-md">Combinations:</h4>
-                            {job.combinations.map((combination) => (
-                              <div key={combination.id} className="border rounded-lg p-3 bg-gray-50">
-                                <div className="flex items-center justify-between mb-2">
-                                  <h5 className="font-medium">
-                                    {combination.protein_name} vs {combination.ligand_name}
-                                  </h5>
-                                  <Badge className={getStatusColor(combination.status)}>
-                                    {getStatusIcon(combination.status)}
-                                    <span className="ml-1">{combination.status.toUpperCase()}</span>
-                                  </Badge>
-                                </div>
-                                
-                                {combination.status === 'running' && (
-                                  <Progress value={combination.progress} className="w-full" />
-                                )}
-
-                                {combination.status === 'completed' && (
-                                  <div className="flex items-center justify-between mt-2">
-                                    <span className="text-sm font-medium">Best Binding Affinity:</span>
-                                    <span className="text-base font-bold text-green-700">
-                                      {Number.isFinite(Number(combination.binding_affinity)) ? 
-                                        `${Number(combination.binding_affinity).toFixed(2)} kcal/mol` : 
-                                        'N/A'}
-                                    </span>
-                                  </div>
-                                )}
-
-                                {combination.status === 'failed' && combination.error_message && (
-                                  <div className="text-sm text-red-700 mt-2">
-                                    Error: {combination.error_message}
-                                  </div>
-                                )}
-
-                                {combination.status === 'completed' && combination.poses && combination.poses.length > 0 && (
-                                  <div className="flex gap-2 mt-2">
-                                    <Button variant="outline" size="sm">
-                                      <Eye className="h-4 w-4 mr-2" />
-                                      View 3D Structure
-                                    </Button>
-                                    <Button variant="outline" size="sm">
-                                      <Download className="h-4 w-4 mr-2" />
-                                      Download PDBQT
-                                    </Button>
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))
-                  )}
+                <div className="flex min-h-screen">
+                  <JobListSidebar
+                    jobs={dockingResults}
+                    selectedJobId={selectedJobId}
+                    onSelectJob={setSelectedJobId}
+                    isLoading={!dockingResults}
+                  />
+                  <main className="flex-1 p-6 bg-slate-50">
+                    {selectedJob ? (
+                      <>
+                        <JobSummaryPanel job={selectedJob} />
+                        <AnalysisToolbar job={selectedJob} />
+                        <CombinationsTable
+                          combinations={selectedJob.combinations}
+                          onSelectCombination={handleVisualize3D}
+                        />
+                        <Viewer3DModal
+                          isOpen={viewerModalOpen}
+                          onClose={() => setViewerModalOpen(false)}
+                          data={{ combinationId: viewerCombinationId }}
+                          type="docked-complex"
+                        />
+                      </>
+                    ) : (
+                      <div className="text-center text-gray-500 mt-20">No docking jobs found.</div>
+                    )}
+                  </main>
                 </div>
               </CardContent>
             </Card>
