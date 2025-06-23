@@ -278,22 +278,21 @@ module.exports = (io, openBabelPath) => {
         try {
           // Update ligand status to processing
           await connection.query(
-            'UPDATE ligands SET status = ?, updated_at = NOW() WHERE id = ?',
+            'UPDATE ligands SET preparation_status = ?, updated_at = NOW() WHERE id = ?',
             ['processing', ligand.id]
           );
 
           // Ensure output format is lowercase
           const outputFormat = (preparation_settings?.output_format || 'pdbqt').toLowerCase();
 
+          // Call the Python ligand processor directly
           const worker = new Worker(path.join(__dirname, '../workers/pythonLigandWorker.js'), {
             workerData: {
               ligand: ligand,
               preparation_settings: {
                 ...preparation_settings,
                 output_format: outputFormat
-              },
-              openBabelPath: openBabelPath,
-              pythonPath: process.env.PYTHON_PATH
+              }
             }
           });
 
@@ -301,7 +300,6 @@ module.exports = (io, openBabelPath) => {
             if (result.status === 'success') {
               // Check if properties are returned separately (if only properties were requested)
               const preparedSmiles = result.prepared_smiles || ligand.smiles_string;
-              const preparedLigandPath = result.prepared_pdbqt_path; // Expecting path from Python script
 
               // Update properties only if they were calculated and returned
               const propertiesToUpdate = {};
@@ -310,11 +308,11 @@ module.exports = (io, openBabelPath) => {
               }
 
               await connection.query(
-                'UPDATE ligands SET status = ?, prepared_smiles = ?, prepared_pdbqt_path = ?, molecular_formula = ?, molecular_weight = ?, logp = ?, hbd = ?, hba = ?, rotatable_bonds = ?, tpsa = ?, lipinski_compliant = ?, preparation_status = ?, prepared_pdb_path = ?, prepared_pdbqt_path = ?, preparation_status_details = NULL, updated_at = NOW() WHERE id = ?',
+                'UPDATE ligands SET preparation_status = ?, prepared_smiles = ?, prepared_pdbqt_path = ?, molecular_formula = ?, molecular_weight = ?, logp = ?, hbd = ?, hba = ?, rotatable_bonds = ?, tpsa = ?, lipinski_compliant = ?, updated_at = NOW() WHERE id = ?',
                 [
                   'completed',
                   preparedSmiles,
-                  result.prepared_file_paths.pdbqt || null,
+                  result.pdbqt_file || null,
                   propertiesToUpdate.molecular_formula || null,
                   propertiesToUpdate.molecular_weight || null,
                   propertiesToUpdate.logP || null,
@@ -323,9 +321,6 @@ module.exports = (io, openBabelPath) => {
                   propertiesToUpdate.rotatable_bonds || null,
                   propertiesToUpdate.tpsa || null,
                   propertiesToUpdate.lipinski_compliant || false,
-                  'completed',
-                  result.prepared_file_paths.pdb || null,
-                  result.prepared_file_paths.pdbqt || null,
                   ligand.id
                 ]
               );
@@ -334,14 +329,13 @@ module.exports = (io, openBabelPath) => {
                 ligandId: ligand.id, 
                 status: 'completed', 
                 properties: propertiesToUpdate, 
-                prepared_pdb_path: result.prepared_file_paths.pdb || null,
-                prepared_pdbqt_path: result.prepared_file_paths.pdbqt || null
+                prepared_pdbqt_path: result.pdbqt_file || null
               });
             } else {
               console.error('Error processing ligand:', result.error);
               await connection.query(
-                'UPDATE ligands SET status = ?, preparation_status = ?, preparation_status_details = ?, updated_at = NOW() WHERE id = ?',
-                ['failed', 'failed', result.error, ligand.id]
+                'UPDATE ligands SET preparation_status = ?, updated_at = NOW() WHERE id = ?',
+                ['failed', ligand.id]
               );
               summary.failed++;
               io.emit('ligand_processed', { ligandId: ligand.id, status: 'failed', error: result.error });
@@ -351,8 +345,8 @@ module.exports = (io, openBabelPath) => {
           worker.on('error', async (err) => {
             console.error('Worker error:', err);
             await connection.query(
-              'UPDATE ligands SET status = ?, preparation_status = ?, preparation_status_details = ?, updated_at = NOW() WHERE id = ?',
-              ['failed', 'failed', err.message, ligand.id]
+              'UPDATE ligands SET preparation_status = ?, updated_at = NOW() WHERE id = ?',
+              ['failed', ligand.id]
             );
             summary.failed++;
             io.emit('ligand_processed', { ligandId: ligand.id, status: 'failed', error: err.message });
@@ -367,8 +361,8 @@ module.exports = (io, openBabelPath) => {
           console.error(`Error processing ligand ${ligand.id}:`, error);
           summary.failed++;
           await connection.query(
-            'UPDATE ligands SET status = ?, preparation_status = ?, preparation_status_details = ?, updated_at = NOW() WHERE id = ?',
-            ['failed', 'failed', error.message, ligand.id]
+            'UPDATE ligands SET preparation_status = ?, updated_at = NOW() WHERE id = ?',
+            ['failed', ligand.id]
           );
           io.emit('ligand_processed', { ligandId: ligand.id, status: 'failed', error: error.message });
         }

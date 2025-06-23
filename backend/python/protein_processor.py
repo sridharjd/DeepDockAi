@@ -2,7 +2,8 @@ from __future__ import with_statement
 import os
 import sys
 import json
-import urllib2
+import urllib.request
+import urllib.error
 import subprocess
 import shutil
 from datetime import datetime
@@ -34,40 +35,41 @@ def log_stderr(message):
 
 def download_pdb(pdb_id, output_path):
     """Download PDB file from RCSB PDB."""
-    url = "https://files.rcsb.org/download/{0}.pdb".format(pdb_id)
+    url = "https://files.rcsb.org/download/{0}.pdb".format(pdb_id.upper())
     try:
-        response = urllib2.urlopen(url, timeout=30)
+        response = urllib.request.urlopen(url, timeout=60)
         if response.getcode() == 200:
             with open(output_path, 'w') as f:
-                f.write(response.read())
+                f.write(response.read().decode('utf-8'))
+            log_stderr("Successfully downloaded PDB structure for {0}".format(pdb_id))
             return True
         else:
-            log_stderr("Failed to download PDB {0}: HTTP {1}".format(pdb_id, response.getcode()))
+            log_stderr("Failed to download PDB structure for {0}: HTTP {1}".format(pdb_id, response.getcode()))
             return False
-    except urllib2.HTTPError, e:
-        log_stderr("Failed to download PDB {0}: HTTP {1}".format(pdb_id, e.code))
+    except urllib.error.HTTPError as e:
+        log_stderr("Failed to download PDB structure for {0}: HTTP {1}".format(pdb_id, e.code))
         return False
-    except Exception, e:
-        log_stderr("Error downloading PDB {0}: {1}".format(pdb_id, str(e)))
+    except Exception as e:
+        log_stderr("Error downloading PDB structure for {0}: {1}".format(pdb_id, str(e)))
         return False
 
 def download_alphafold_pdb(uniprot_id, output_path):
     """Download PDB file from AlphaFold DB."""
     url = "https://alphafold.ebi.ac.uk/files/AF-{0}-F1-model_v4.pdb".format(uniprot_id)
     try:
-        response = urllib2.urlopen(url, timeout=60)
+        response = urllib.request.urlopen(url, timeout=60)
         if response.getcode() == 200:
             with open(output_path, 'w') as f:
-                f.write(response.read())
+                f.write(response.read().decode('utf-8'))
             log_stderr("Successfully downloaded AlphaFold structure for {0}".format(uniprot_id))
             return True
         else:
             log_stderr("Failed to download AlphaFold structure for {0}: HTTP {1}".format(uniprot_id, response.getcode()))
             return False
-    except urllib2.HTTPError, e:
+    except urllib.error.HTTPError as e:
         log_stderr("Failed to download AlphaFold structure for {0}: HTTP {1}".format(uniprot_id, e.code))
         return False
-    except Exception, e:
+    except Exception as e:
         log_stderr("Error downloading AlphaFold structure for {0}: {1}".format(uniprot_id, str(e)))
         return False
 
@@ -75,9 +77,9 @@ def fetch_uniprot_sequence(uniprot_id):
     """Fetch protein sequence from UniProt API."""
     url = "https://rest.uniprot.org/uniprotkb/{0}.fasta".format(uniprot_id)
     try:
-        response = urllib2.urlopen(url, timeout=30)
+        response = urllib.request.urlopen(url, timeout=30)
         if response.getcode() == 200:
-            lines = response.read().strip().split('\n')
+            lines = response.read().decode('utf-8').strip().split('\n')
             if len(lines) > 1:
                 return ''.join(lines[1:])
             else:
@@ -86,10 +88,10 @@ def fetch_uniprot_sequence(uniprot_id):
         else:
             log_stderr("Failed to fetch UniProt sequence for {0}: HTTP {1}".format(uniprot_id, response.getcode()))
             return None
-    except urllib2.HTTPError, e:
+    except urllib.error.HTTPError as e:
         log_stderr("Failed to fetch UniProt sequence for {0}: HTTP {1}".format(uniprot_id, e.code))
         return None
-    except Exception, e:
+    except Exception as e:
         log_stderr("Error fetching UniProt sequence for {0}: {1}".format(uniprot_id, str(e)))
         return None
 
@@ -149,6 +151,12 @@ def prepare_protein_with_autodocktools(input_pdb, output_pdbqt):
         process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         stdout, stderr = process.communicate()
 
+        # Decode bytes to str for Python 3
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode('utf-8', errors='replace')
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode('utf-8', errors='replace')
+
         if process.returncode != 0:
             error_message = "prepare_receptor4.py failed.\n"
             error_message += "STDOUT: " + stdout + "\n"
@@ -162,7 +170,7 @@ def prepare_protein_with_autodocktools(input_pdb, output_pdbqt):
             raise Exception(error_message)
         
         return True
-    except Exception, e:
+    except Exception as e:
         log_stderr("Error in protein preparation: {0}".format(str(e)))
         import traceback
         traceback.print_exc(file=sys.stderr)
@@ -255,15 +263,15 @@ def main():
                 "p2rank_mean_score": round(mean_score, 3)
             }
             
-        print json.dumps(result, indent=2)
+        print(json.dumps(result, indent=2))
         
-    except Exception, e:
+    except Exception as e:
         log_stderr(str(e))
         error_result = {
             "status": "error",
             "error": str(e),
         }
-        print json.dumps(error_result, indent=2)
+        print(json.dumps(error_result, indent=2))
         sys.exit(1)
 
 if __name__ == "__main__":

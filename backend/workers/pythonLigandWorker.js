@@ -1,98 +1,69 @@
 const { parentPort, workerData } = require('worker_threads');
 const { spawn } = require('child_process');
 const path = require('path');
+const fs = require('fs');
 
-const { ligand, preparation_settings, openBabelPath, pythonPath } = workerData;
+const { ligand } = workerData;
 
 // console.log('[obabelWorker] Received openBabelPath:', openBabelPath);
 
-async function run() {
-  try {
-    const pythonExecutable = pythonPath || 'python3'; // Use passed pythonPath or fallback
-    const pythonScript = path.join(__dirname, '../python/ligand_processor.py');
-    
-    // Prepare arguments
-    const ligandJson = JSON.stringify(ligand);
-    const settingsJson = JSON.stringify(preparation_settings);
-    
-    const args = [
-      pythonScript,
-      '--ligand', ligandJson,
-      '--settings', settingsJson
-    ];
-
-    if (openBabelPath) {
-      args.push('--openbabel-path', openBabelPath);
-    }
-
-    // Quote arguments that contain spaces or special characters for cmd.exe
-    const quotedArgs = args.map(arg => {
-      const strArg = String(arg);
-      // Check if argument needs quoting (contains spaces, quotes, or backslashes)
-      if (strArg.includes(' ') || strArg.includes('"') || strArg.includes('\\\\')) {
-        // For Windows cmd.exe, escape internal double quotes by doubling them
-        // Backslashes usually do not need extra escaping unless they precede a quote that needs escaping
-        const escapedArg = strArg.replace(/"/g, '""'); // Double internal quotes
-        return `"${escapedArg}"`; // Wrap the whole thing in quotes
-      }
-      return strArg;
-    });
-    
-    const command = `"${pythonExecutable}" ${quotedArgs.join(' ')}`;
-
-    console.log(`[pythonLigandWorker] Spawning Python process: ${command}`);
-    const pythonProcess = spawn(command, { // Pass the full command string
+async function runPythonProcess(pythonExecutable, scriptPath, args) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(pythonExecutable, [scriptPath, ...args], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      timeout: 300000, // 5 minutes timeout
-      shell: true // Crucial for Windows to correctly interpret command with spaces/paths
+      timeout: 300000,
     });
-
     let stdout = '';
     let stderr = '';
-
-    pythonProcess.stdout.on('data', (data) => {
-      stdout += data.toString();
-    });
-
-    pythonProcess.stderr.on('data', (data) => {
-      stderr += data.toString();
-    });
-
-    pythonProcess.on('close', (code) => {
+    proc.stdout.on('data', (data) => { stdout += data.toString(); });
+    proc.stderr.on('data', (data) => { stderr += data.toString(); });
+    proc.on('close', (code) => {
       try {
         if (code !== 0) {
           console.error(`[pythonLigandWorker] Python process stderr:\n${stderr}`);
+          console.error(`[pythonLigandWorker] Python process stdout:\n${stdout}`);
           throw new Error(`Python process exited with code ${code}: ${stderr}`);
         }
-
-        // Parse the JSON result from Python
-        const result = JSON.parse(stdout.trim());
-        
-        parentPort.postMessage(result);
-      } catch (error) {
-        parentPort.postMessage({
-          status: 'error',
-          error: error.message,
-          properties: {}
-        });
+        resolve(stdout);
+      } catch (err) {
+        reject(err);
       }
     });
+    proc.on('error', (err) => reject(err));
+  });
+}
 
-    pythonProcess.on('error', (error) => {
-      console.error(`[pythonLigandWorker] Error spawning Python process: ${error.message}`);
-      parentPort.postMessage({
-        status: 'error',
-        error: `Failed to start Python process: ${error.message}`,
-        properties: {}
-      });
+async function run() {
+  try {
+    const pythonExecutable = 'python';
+    const ligandProcessorScript = path.join(__dirname, '..', 'python', 'ligand_processor.py');
+    const smiles = ligand.smiles_string;
+    const ligandId = ligand.id || 'ligand';
+    const outDir = path.resolve(__dirname, '..', 'prepared_ligand', ligandId, 'mgltools');
+    fs.mkdirSync(outDir, { recursive: true });
+    const outputFile = path.join(outDir, `${ligandId}_prepared.pdbqt`);
+    const obabelPath = 'C:\\Program Files (x86)\\MGLTools-1.5.7\\OpenBabel-2.3.2\\obabel.exe';
+
+    const args = [
+      ligandProcessorScript,
+      '--smiles', smiles,
+      '--ligand-name', ligandId,
+      '--output', outputFile,
+      '--obabel-path', obabelPath
+    ];
+
+    const stdout = await runPythonProcess(pythonExecutable, ligandProcessorScript, args.slice(1));
+    const result = JSON.parse(stdout.trim());
+    if (result.status !== 'success') throw new Error(result.error || 'Ligand preparation failed');
+    parentPort.postMessage({
+      status: 'success',
+      pdbqt_file: outputFile,
+      input_smiles: smiles
     });
-
   } catch (error) {
-    console.error('[pythonLigandWorker] Unhandled error during worker execution:', error.message);
     parentPort.postMessage({
       status: 'error',
-      error: error.message,
-      properties: {}
+      error: error.message
     });
   }
 }
