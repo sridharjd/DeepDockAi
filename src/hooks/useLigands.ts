@@ -97,8 +97,8 @@ export const useDeleteLigand = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: (id: string) => {
-      return apiClient.deleteLigand(id);
+    mutationFn: (params: { id: string; cascade?: boolean }) => {
+      return apiClient.deleteLigand(params.id, params.cascade || false);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['ligands'] });

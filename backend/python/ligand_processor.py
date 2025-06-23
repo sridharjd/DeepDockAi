@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python2
 """
 Ligand processor: prepares ligand using MGLTools prepare_ligand4.py, starting from a SMILES string.
 - Converts SMILES to PDB using OpenBabel from MGLTools.
@@ -10,18 +10,13 @@ import sys
 import json
 import os
 import argparse
-import traceback
 import subprocess
-import uuid
-import tempfile
 
 def smiles_to_pdbqt(smiles, ligand_name, output_pdbqt, obabel_path):
-    temp_smi = f"{ligand_name}_temp.smi"
-    temp_pdb = f"{ligand_name}_temp.pdb"
-    
+    temp_smi = "{0}_temp.smi".format(ligand_name)
+    temp_pdb = "{0}_temp.pdb".format(ligand_name)
     with open(temp_smi, 'w') as f:
-        f.write(f"{smiles} {ligand_name}\n")
-    
+        f.write("{0} {1}\n".format(smiles, ligand_name))
     # Step 1: SMILES to PDB with hydrogens using OpenBabel
     cmd1 = [
         obabel_path,
@@ -29,58 +24,54 @@ def smiles_to_pdbqt(smiles, ligand_name, output_pdbqt, obabel_path):
         "-o", "pdb", "-O", temp_pdb,
         "--gen3d", "-h"
     ]
-    print("[INFO] Running OpenBabel (SMILES to PDB):", " ".join(cmd1), file=sys.stderr)
-    result1 = subprocess.run(cmd1, capture_output=True)
+    sys.stderr.write("[INFO] Running OpenBabel (SMILES to PDB): %s\n" % " ".join(cmd1))
+    result1 = subprocess.Popen(cmd1, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out1, err1 = result1.communicate()
     if result1.returncode != 0 or not os.path.exists(temp_pdb):
-        print("[ERROR] OpenBabel SMILES to PDB failed:", result1.stderr.decode(), file=sys.stderr)
+        sys.stderr.write("[ERROR] OpenBabel SMILES to PDB failed: %s\n" % err1)
         os.remove(temp_smi)
-        return False, result1.stderr.decode()
-    
+        return False, err1
     # Step 2: Use MGLTools prepare_ligand4.py to generate PDBQT
     mgltools_python = "C:\\Program Files (x86)\\MGLTools-1.5.7\\python.exe"
     prepare_ligand4_script = "C:\\Program Files (x86)\\MGLTools-1.5.7\\Lib\\site-packages\\AutoDockTools\\Utilities24\\prepare_ligand4.py"
-    
     cmd2 = [
         mgltools_python,
         prepare_ligand4_script,
         "-l", temp_pdb,
         "-o", output_pdbqt,
-        "-A", "hydrogens"  # Add hydrogens
+        "-A", "hydrogens"
     ]
-    print("[INFO] Running prepare_ligand4.py:", " ".join(cmd2), file=sys.stderr)
-    result2 = subprocess.run(cmd2, capture_output=True, timeout=120)
-    
-    # Clean up temporary files
+    sys.stderr.write("[INFO] Running prepare_ligand4.py: %s\n" % " ".join(cmd2))
+    result2 = subprocess.Popen(cmd2, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out2, err2 = result2.communicate()
     os.remove(temp_smi)
     os.remove(temp_pdb)
-    
     if result2.returncode == 0 and os.path.exists(output_pdbqt):
-        print("[INFO] PDBQT created successfully:", output_pdbqt, file=sys.stderr)
+        sys.stderr.write("[INFO] PDBQT created successfully: %s\n" % output_pdbqt)
         return True, None
     else:
-        print("[ERROR] prepare_ligand4.py failed:", result2.stderr.decode(), file=sys.stderr)
-        return False, result2.stderr.decode()
+        sys.stderr.write("[ERROR] prepare_ligand4.py failed: %s\n" % err2)
+        return False, err2
 
 def pdb_to_pdbqt(input_pdb, output_pdbqt, obabel_path):
-    # Use MGLTools prepare_ligand4.py for PDB to PDBQT conversion
     mgltools_python = "C:\\Program Files (x86)\\MGLTools-1.5.7\\python.exe"
     prepare_ligand4_script = "C:\\Program Files (x86)\\MGLTools-1.5.7\\Lib\\site-packages\\AutoDockTools\\Utilities24\\prepare_ligand4.py"
-    
     cmd = [
         mgltools_python,
         prepare_ligand4_script,
         "-l", input_pdb,
         "-o", output_pdbqt,
-        "-A", "hydrogens"  # Add hydrogens
+        "-A", "hydrogens"
     ]
-    print("[INFO] Running prepare_ligand4.py:", " ".join(cmd), file=sys.stderr)
-    result = subprocess.run(cmd, capture_output=True)
+    sys.stderr.write("[INFO] Running prepare_ligand4.py: %s\n" % " ".join(cmd))
+    result = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out, err = result.communicate()
     if result.returncode == 0 and os.path.exists(output_pdbqt):
-        print("[INFO] PDBQT created successfully:", output_pdbqt, file=sys.stderr)
+        sys.stderr.write("[INFO] PDBQT created successfully: %s\n" % output_pdbqt)
         return True, None
     else:
-        print("[ERROR] prepare_ligand4.py failed:", result.stderr.decode(), file=sys.stderr)
-        return False, result.stderr.decode()
+        sys.stderr.write("[ERROR] prepare_ligand4.py failed: %s\n" % err)
+        return False, err
 
 def main():
     parser = argparse.ArgumentParser(description="Ligand preparation: SMILES/PDB to PDBQT using MGLTools prepare_ligand4.py")
@@ -91,13 +82,11 @@ def main():
     parser.add_argument('--output', type=str, required=True, help='Output PDBQT file')
     parser.add_argument('--obabel-path', type=str, required=True, help='Path to obabel executable (from MGLTools)')
     args = parser.parse_args()
-    
     try:
         if args.smiles:
             success, err = smiles_to_pdbqt(args.smiles, args.ligand_name, args.output, args.obabel_path)
         else:
             success, err = pdb_to_pdbqt(args.pdb, args.output, args.obabel_path)
-
         if success:
             print(json.dumps({"status": "success", "output_file": args.output}))
             sys.exit(0)

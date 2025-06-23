@@ -6,6 +6,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { Worker } = require('worker_threads');
 const { pool } = require('../config/database'); // Fix database import path
+const fs = require('fs');
 
 module.exports = (io, openBabelPath) => {
   const router = express.Router();
@@ -62,12 +63,12 @@ module.exports = (io, openBabelPath) => {
         `INSERT INTO ligands (
           id, name, pubchem_id, smiles_string, prepared_smiles, molecular_formula,
           molecular_weight, logp, hbd, hba, rotatable_bonds, tpsa, lipinski_compliant,
-          description, preparation_status, preparation_settings, pdbqt, selected, created_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+          description, preparation_status, preparation_settings, selected, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           ligandId, name, pubchem_id, smiles_string, prepared_smiles, molecular_formula,
           molecular_weight, logp, hbd, hba, rotatable_bonds, tpsa, lipinski_compliant,
-          description, preparation_status, JSON.stringify(preparation_settings), null, false, req.user.id
+          description, preparation_status, JSON.stringify(preparation_settings), false, req.user.id
         ]
       );
 
@@ -92,7 +93,7 @@ module.exports = (io, openBabelPath) => {
       const allowedFields = [
         'name', 'pubchem_id', 'smiles_string', 'prepared_smiles', 'molecular_formula',
         'molecular_weight', 'logp', 'hbd', 'hba', 'rotatable_bonds', 'tpsa', 
-        'lipinski_compliant', 'description', 'preparation_status', 'preparation_settings', 'selected', 'pdbqt'
+        'lipinski_compliant', 'description', 'preparation_status', 'preparation_settings', 'selected'
       ];
       
       allowedFields.forEach(field => {
@@ -137,6 +138,12 @@ module.exports = (io, openBabelPath) => {
     try {
       const pool = mysql.createPool(dbConfig);
       const { id } = req.params;
+      const cascade = req.query.cascade === 'true';
+
+      if (cascade) {
+        // Delete docking results first
+        await pool.execute('DELETE FROM docking_results WHERE ligand_id = ?', [id]);
+      }
 
       const [result] = await pool.execute(
         'DELETE FROM ligands WHERE id = ? AND created_by = ?',
@@ -151,6 +158,9 @@ module.exports = (io, openBabelPath) => {
 
       res.json({ message: 'Ligand deleted successfully' });
     } catch (error) {
+      if (error.code === 'ER_ROW_IS_REFERENCED_2') {
+        return res.status(409).json({ error: 'This ligand has docking results. To delete, confirm cascade delete.' });
+      }
       console.error('Delete ligand error:', error);
       res.status(500).json({ error: 'Failed to delete ligand' });
     }
@@ -282,81 +292,141 @@ module.exports = (io, openBabelPath) => {
             ['processing', ligand.id]
           );
 
-          // Ensure output format is lowercase
-          const outputFormat = (preparation_settings?.output_format || 'pdbqt').toLowerCase();
+          // Call the Python ligand RDKit processor (Python 3) for properties and 3D conformer
+          const python3Executable = 'python';
+          const ligandRdkitProcessorScript = path.join(__dirname, '../python/ligand_rdkit_processor.py');
+          const ligandDataJson = JSON.stringify(ligand);
+          const prepSettingsJson = JSON.stringify(preparation_settings || {});
+          const rdkitOutDir = path.resolve(__dirname, '..', 'prepared_ligand', ligand.id, 'rdkit');
+          fs.mkdirSync(rdkitOutDir, { recursive: true });
 
-          // Call the Python ligand processor directly
-          const worker = new Worker(path.join(__dirname, '../workers/pythonLigandWorker.js'), {
-            workerData: {
-              ligand: ligand,
-              preparation_settings: {
-                ...preparation_settings,
-                output_format: outputFormat
-              }
-            }
-          });
+          const rdkitArgs = [
+            ligandRdkitProcessorScript,
+            '--ligand', ligandDataJson,
+            '--settings', prepSettingsJson
+          ];
 
-          worker.on('message', async (result) => {
-            if (result.status === 'success') {
-              // Check if properties are returned separately (if only properties were requested)
-              const preparedSmiles = result.prepared_smiles || ligand.smiles_string;
-
-              // Update properties only if they were calculated and returned
-              const propertiesToUpdate = {};
-              if (result.properties) {
-                Object.assign(propertiesToUpdate, result.properties);
-              }
-
-              await connection.query(
-                'UPDATE ligands SET preparation_status = ?, prepared_smiles = ?, prepared_pdbqt_path = ?, molecular_formula = ?, molecular_weight = ?, logp = ?, hbd = ?, hba = ?, rotatable_bonds = ?, tpsa = ?, lipinski_compliant = ?, updated_at = NOW() WHERE id = ?',
-                [
-                  'completed',
-                  preparedSmiles,
-                  result.pdbqt_file || null,
-                  propertiesToUpdate.molecular_formula || null,
-                  propertiesToUpdate.molecular_weight || null,
-                  propertiesToUpdate.logP || null,
-                  propertiesToUpdate.hbd || null,
-                  propertiesToUpdate.hba || null,
-                  propertiesToUpdate.rotatable_bonds || null,
-                  propertiesToUpdate.tpsa || null,
-                  propertiesToUpdate.lipinski_compliant || false,
-                  ligand.id
-                ]
-              );
-              summary.successful++;
-              io.emit('ligand_processed', { 
-                ligandId: ligand.id, 
-                status: 'completed', 
-                properties: propertiesToUpdate, 
-                prepared_pdbqt_path: result.pdbqt_file || null
+          let rdkitResult = {};
+          try {
+            const rdkitProc = spawn(python3Executable, rdkitArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+            let rdkitStdout = '';
+            let rdkitStderr = '';
+            rdkitProc.stdout.on('data', (data) => { rdkitStdout += data.toString(); });
+            rdkitProc.stderr.on('data', (data) => { rdkitStderr += data.toString(); });
+            await new Promise((resolve, reject) => {
+              rdkitProc.on('close', (code) => {
+                if (code !== 0) {
+                  reject(new Error('RDKit processor failed: ' + rdkitStderr));
+                } else {
+                  try {
+                    rdkitResult = JSON.parse(rdkitStdout);
+                    resolve();
+                  } catch (e) {
+                    reject(new Error('Failed to parse RDKit output: ' + rdkitStdout));
+                  }
+                }
               });
-            } else {
-              console.error('Error processing ligand:', result.error);
-              await connection.query(
-                'UPDATE ligands SET preparation_status = ?, updated_at = NOW() WHERE id = ?',
-                ['failed', ligand.id]
-              );
-              summary.failed++;
-              io.emit('ligand_processed', { ligandId: ligand.id, status: 'failed', error: result.error });
-            }
-          });
-
-          worker.on('error', async (err) => {
-            console.error('Worker error:', err);
+              rdkitProc.on('error', reject);
+            });
+          } catch (err) {
+            console.error('RDKit processor error:', err);
             await connection.query(
               'UPDATE ligands SET preparation_status = ?, updated_at = NOW() WHERE id = ?',
               ['failed', ligand.id]
             );
             summary.failed++;
             io.emit('ligand_processed', { ligandId: ligand.id, status: 'failed', error: err.message });
-          });
+            continue;
+          }
 
-          worker.on('exit', (code) => {
-            if (code !== 0) {
-              console.error(`Worker stopped with exit code ${code}`);
-            }
-          });
+          // Call the Python ligand processor (MGLTools Python 2) for PDBQT
+          const mgltoolsPython = 'C:\\Program Files (x86)\\MGLTools-1.5.7\\python.exe';
+          const ligandProcessorScript = path.join(__dirname, '../python/ligand_processor.py');
+          const pdbqtOutDir = path.resolve(__dirname, '..', 'prepared_ligand', ligand.id, 'mgltools');
+          fs.mkdirSync(pdbqtOutDir, { recursive: true });
+          const pdbqtOutputFile = path.join(pdbqtOutDir, `${ligand.id}_prepared.pdbqt`);
+          const obabelPath = 'C:\\Program Files (x86)\\MGLTools-1.5.7\\OpenBabel-2.3.2\\obabel.exe';
+
+          const ligandProcessorArgs = [
+            ligandProcessorScript,
+            '--smiles', ligand.smiles_string,
+            '--ligand-name', ligand.id,
+            '--output', pdbqtOutputFile,
+            '--obabel-path', obabelPath
+          ];
+
+          let pdbqtResult = {};
+          try {
+            const pdbqtProc = spawn(mgltoolsPython, ligandProcessorArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+            let pdbqtStdout = '';
+            let pdbqtStderr = '';
+            pdbqtProc.stdout.on('data', (data) => { pdbqtStdout += data.toString(); });
+            pdbqtProc.stderr.on('data', (data) => { pdbqtStderr += data.toString(); });
+            await new Promise((resolve, reject) => {
+              pdbqtProc.on('close', (code) => {
+                if (code !== 0) {
+                  reject(new Error('Ligand processor (MGLTools) failed: ' + pdbqtStderr));
+                } else {
+                  try {
+                    pdbqtResult = JSON.parse(pdbqtStdout);
+                    resolve();
+                  } catch (e) {
+                    reject(new Error('Failed to parse ligand processor output: ' + pdbqtStdout));
+                  }
+                }
+              });
+              pdbqtProc.on('error', reject);
+            });
+          } catch (err) {
+            console.error('Ligand processor (MGLTools) error:', err);
+            await connection.query(
+              'UPDATE ligands SET preparation_status = ?, updated_at = NOW() WHERE id = ?',
+              ['failed', ligand.id]
+            );
+            summary.failed++;
+            io.emit('ligand_processed', { ligandId: ligand.id, status: 'failed', error: err.message });
+            continue;
+          }
+
+          // Merge results and update DB
+          if (rdkitResult.status === 'success' && pdbqtResult.status === 'success') {
+            const propertiesToUpdate = rdkitResult.properties || {};
+            await connection.query(
+              'UPDATE ligands SET preparation_status = ?, prepared_smiles = ?, prepared_pdbqt_path = ?, molecular_formula = ?, molecular_weight = ?, logp = ?, hbd = ?, hba = ?, rotatable_bonds = ?, tpsa = ?, lipinski_compliant = ?, updated_at = NOW() WHERE id = ?',
+              [
+                'completed',
+                ligand.smiles_string,
+                pdbqtResult.output_file || null,
+                propertiesToUpdate.molecular_formula || null,
+                propertiesToUpdate.molecular_weight || null,
+                propertiesToUpdate.logP || null,
+                propertiesToUpdate.hbd || null,
+                propertiesToUpdate.hba || null,
+                propertiesToUpdate.rotatable_bonds || null,
+                propertiesToUpdate.tpsa || null,
+                propertiesToUpdate.lipinski_compliant || false,
+                ligand.id
+              ]
+            );
+            summary.successful++;
+            io.emit('ligand_processed', {
+              ligandId: ligand.id,
+              status: 'completed',
+              properties: propertiesToUpdate,
+              prepared_pdbqt_path: pdbqtResult.output_file || null
+            });
+          } else {
+            await connection.query(
+              'UPDATE ligands SET preparation_status = ?, updated_at = NOW() WHERE id = ?',
+              ['failed', ligand.id]
+            );
+            summary.failed++;
+            io.emit('ligand_processed', {
+              ligandId: ligand.id,
+              status: 'failed',
+              error: (rdkitResult.error || pdbqtResult.error || 'Unknown error')
+            });
+          }
         } catch (error) {
           console.error(`Error processing ligand ${ligand.id}:`, error);
           summary.failed++;

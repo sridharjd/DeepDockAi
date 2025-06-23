@@ -110,8 +110,10 @@ class ApiClient {
       body: JSON.stringify(data),
     });
   }
-  async deleteLigand(id: string) {
-    return this.request<void>(`/ligands/${id}`, { method: 'DELETE' });
+
+  async deleteLigand(id: string, cascade: boolean = false) {
+    const url = cascade ? `/ligands/${id}?cascade=true` : `/ligands/${id}`;
+    return this.request<void>(url, { method: 'DELETE' });
   }
 
   async fetchLigandFromPubChem(cid: string, name?: string | undefined) {

@@ -15,6 +15,7 @@ import { useToast } from '@/hooks/use-toast';
 import Papa from 'papaparse';
 import Viewer3DModal from './Viewer3DModal';
 import JobCreationForm from './JobCreationForm';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 
 const LigandWorkflow = () => {
   const { data: ligands = [], isLoading } = useLigands();
@@ -43,6 +44,8 @@ const LigandWorkflow = () => {
     max_conformers: 10,
     output_formats: ['PDBQT'],
   });
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string, hasDocking: boolean } | null>(null);
+  const [isCheckingDocking, setIsCheckingDocking] = useState(false);
 
   const handleCreateLigand = useCallback(async () => {
     try {
@@ -101,7 +104,7 @@ const LigandWorkflow = () => {
       try {
         const ligandData = {
           name: row.name || 'CSV_Ligand',
-          smiles_string: row.smiles || row.SMILES,
+          smiles_string: row.canonicalsmiles || row.CANONICALSMILES || row.smiles || row.SMILES,
           pubchem_id: row.pubchem_id || row.cid,
           preparation_status: 'pending' as const,
           preparation_settings: {}
@@ -257,6 +260,24 @@ const LigandWorkflow = () => {
     }
   };
 
+  const checkAndDeleteLigand = async (ligandId: string) => {
+    setIsCheckingDocking(true);
+    try {
+      // Check if docking results exist for this ligand
+      const results = await apiClient.getDockingResults();
+      const hasDocking = results.some((r: any) => r.ligand_id === ligandId);
+      if (hasDocking) {
+        setConfirmDelete({ id: ligandId, hasDocking: true });
+      } else {
+        deleteLigandMutation.mutate({ id: ligandId });
+      }
+    } catch (e) {
+      deleteLigandMutation.mutate({ id: ligandId });
+    } finally {
+      setIsCheckingDocking(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <Tabs defaultValue="input" className="w-full">
@@ -351,6 +372,12 @@ const LigandWorkflow = () => {
                       accept=".csv"
                       onChange={handleFileUpload}
                     />
+                    <p className="text-xs text-gray-500 mt-2">
+                      <b>Sample CSV template:</b><br />
+                      name,canonicalsmiles,description<br />
+                      Aspirin,CC(=O)OC1=CC=CC=C1C(=O)O,Common pain reliever<br />
+                      Caffeine,CN1C=NC2=C1C(=O)N(C(=O)N2C)C,Stimulant<br />
+                    </p>
                   </div>
                   {csvData.length > 0 && (
                     <div>
@@ -359,7 +386,7 @@ const LigandWorkflow = () => {
                       </p>
                       <Button onClick={handleProcessCsv}>
                         <Upload className="h-4 w-4 mr-2" />
-                        Process CSV
+                        Add Ligands
                       </Button>
                     </div>
                   )}
@@ -455,7 +482,7 @@ const LigandWorkflow = () => {
                             <Button 
                               size="sm" 
                               variant="ghost" 
-                              onClick={() => deleteLigandMutation.mutate(ligand.id)}
+                              onClick={() => checkAndDeleteLigand(ligand.id)}
                             >
                               <Trash2 className="h-4 w-4" />
                             </Button>
@@ -716,7 +743,7 @@ const LigandWorkflow = () => {
                             <Button 
                               size="sm" 
                               variant="ghost" 
-                              onClick={() => deleteLigandMutation.mutate(ligand.id)}
+                              onClick={() => checkAndDeleteLigand(ligand.id)}
                             >
                               <Trash2 className="h-4 w-4" />
                             </Button>
@@ -745,6 +772,35 @@ const LigandWorkflow = () => {
         selectedProteins={[]}
         selectedLigands={selectedLigandIds}
       />
+
+      <Dialog open={!!confirmDelete} onOpenChange={v => !v && setConfirmDelete(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete Ligand</DialogTitle>
+          </DialogHeader>
+          <div className="py-4">
+            {confirmDelete?.hasDocking ? (
+              <>
+                <p className="text-red-600 font-semibold mb-2">
+                  Warning: Deleting this ligand will also delete all associated docking results. This action cannot be undone.
+                </p>
+                <p>Are you sure you want to delete this ligand and all its docking results?</p>
+              </>
+            ) : (
+              <p>Are you sure you want to delete this ligand?</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmDelete(null)}>Cancel</Button>
+            <Button variant="destructive" onClick={() => {
+              if (confirmDelete) {
+                deleteLigandMutation.mutate({ id: confirmDelete.id, cascade: confirmDelete.hasDocking });
+                setConfirmDelete(null);
+              }
+            }}>Delete</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
