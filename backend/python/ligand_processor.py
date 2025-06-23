@@ -1,8 +1,8 @@
 #!/usr/bin/env python2
 """
-Ligand processor: prepares ligand using MGLTools prepare_ligand4.py, starting from a SMILES string.
-- Converts SMILES to PDB using OpenBabel from MGLTools.
-- Calls prepare_ligand4.py (with MGLTools Python) to generate PDBQT.
+Ligand processor: prepares ligand using MGLTools prepare_ligand4.py, starting from a PDB file (recommended, e.g. from RDKit) or, as a fallback, from a SMILES string (using OpenBabel for PDB generation).
+- Main path: PDB (from RDKit) to PDBQT using prepare_ligand4.py (MGLTools Python).
+- Fallback: SMILES to PDB (OpenBabel), then to PDBQT.
 - Always adds hydrogens.
 - Outputs JSON result to stdout.
 """
@@ -74,19 +74,21 @@ def pdb_to_pdbqt(input_pdb, output_pdbqt, obabel_path):
         return False, err
 
 def main():
-    parser = argparse.ArgumentParser(description="Ligand preparation: SMILES/PDB to PDBQT using MGLTools prepare_ligand4.py")
+    parser = argparse.ArgumentParser(description="Ligand preparation: PDB (recommended) or SMILES to PDBQT using MGLTools prepare_ligand4.py")
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument('--smiles', type=str, help='Input SMILES string')
-    group.add_argument('--pdb', type=str, help='Input PDB file')
+    group.add_argument('--smiles', type=str, help='Input SMILES string (fallback, uses OpenBabel)')
+    group.add_argument('--pdb', type=str, help='Input PDB file (recommended, e.g. from RDKit)')
     parser.add_argument('--ligand-name', type=str, default='ligand', help='Ligand name')
     parser.add_argument('--output', type=str, required=True, help='Output PDBQT file')
     parser.add_argument('--obabel-path', type=str, required=True, help='Path to obabel executable (from MGLTools)')
     args = parser.parse_args()
     try:
-        if args.smiles:
-            success, err = smiles_to_pdbqt(args.smiles, args.ligand_name, args.output, args.obabel_path)
-        else:
+        if args.pdb:
+            if not os.path.exists(args.pdb):
+                raise Exception('Input PDB file does not exist: %s' % args.pdb)
             success, err = pdb_to_pdbqt(args.pdb, args.output, args.obabel_path)
+        else:
+            success, err = smiles_to_pdbqt(args.smiles, args.ligand_name, args.output, args.obabel_path)
         if success:
             print(json.dumps({"status": "success", "output_file": args.output}))
             sys.exit(0)

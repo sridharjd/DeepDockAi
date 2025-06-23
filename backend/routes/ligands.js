@@ -307,6 +307,7 @@ module.exports = (io, openBabelPath) => {
           ];
 
           let rdkitResult = {};
+          let rdkitPdbFile = '';
           try {
             const rdkitProc = spawn(python3Executable, rdkitArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
             let rdkitStdout = '';
@@ -320,6 +321,7 @@ module.exports = (io, openBabelPath) => {
                 } else {
                   try {
                     rdkitResult = JSON.parse(rdkitStdout);
+                    rdkitPdbFile = rdkitResult.pdb_file;
                     resolve();
                   } catch (e) {
                     reject(new Error('Failed to parse RDKit output: ' + rdkitStdout));
@@ -339,7 +341,7 @@ module.exports = (io, openBabelPath) => {
             continue;
           }
 
-          // Call the Python ligand processor (MGLTools Python 2) for PDBQT
+          // Call the Python ligand processor (MGLTools Python 2) for PDBQT, using RDKit PDB as input
           const mgltoolsPython = 'C:\\Program Files (x86)\\MGLTools-1.5.7\\python.exe';
           const ligandProcessorScript = path.join(__dirname, '../python/ligand_processor.py');
           const pdbqtOutDir = path.resolve(__dirname, '..', 'prepared_ligand', ligand.id, 'mgltools');
@@ -347,13 +349,25 @@ module.exports = (io, openBabelPath) => {
           const pdbqtOutputFile = path.join(pdbqtOutDir, `${ligand.id}_prepared.pdbqt`);
           const obabelPath = 'C:\\Program Files (x86)\\MGLTools-1.5.7\\OpenBabel-2.3.2\\obabel.exe';
 
-          const ligandProcessorArgs = [
-            ligandProcessorScript,
-            '--smiles', ligand.smiles_string,
-            '--ligand-name', ligand.id,
-            '--output', pdbqtOutputFile,
-            '--obabel-path', obabelPath
-          ];
+          let ligandProcessorArgs;
+          if (rdkitPdbFile && fs.existsSync(rdkitPdbFile)) {
+            ligandProcessorArgs = [
+              ligandProcessorScript,
+              '--pdb', rdkitPdbFile,
+              '--ligand-name', ligand.id,
+              '--output', pdbqtOutputFile,
+              '--obabel-path', obabelPath
+            ];
+          } else {
+            // fallback to SMILES->OpenBabel->PDBQT
+            ligandProcessorArgs = [
+              ligandProcessorScript,
+              '--smiles', ligand.smiles_string,
+              '--ligand-name', ligand.id,
+              '--output', pdbqtOutputFile,
+              '--obabel-path', obabelPath
+            ];
+          }
 
           let pdbqtResult = {};
           try {
