@@ -53,8 +53,8 @@ async function run() {
     proc.stdin.end();
     proc.on('close', (code) => {
       try {
-        if (code !== 0) {
-          console.error(`[Python Worker] stderr: ${stderr}`);
+      if (code !== 0) {
+        console.error(`[Python Worker] stderr: ${stderr}`);
           throw new Error(`Python process failed with code ${code}: ${stderr}`);
         }
         let result;
@@ -64,27 +64,27 @@ async function run() {
           throw new Error('Failed to parse Python output: ' + stdout);
         }
         if (result.status !== 'success') throw new Error(result.error || 'Protein preparation failed');
-        parentPort.postMessage({
+        parentPort.postMessage({ 
           status: 'success',
           ...result
         });
       } catch (error) {
-        parentPort.postMessage({
-          status: 'error',
+        parentPort.postMessage({ 
+          status: 'error', 
           error: error.message
         });
       }
     });
     proc.on('error', (err) => {
-      parentPort.postMessage({
-        status: 'error',
+      parentPort.postMessage({ 
+        status: 'error', 
         error: err.message
       });
     });
   } catch (error) {
-    parentPort.postMessage({
-      status: 'error',
-      error: error.message
+    parentPort.postMessage({ 
+      status: 'error', 
+      error: error.message 
     });
   }
 }

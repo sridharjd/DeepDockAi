@@ -236,33 +236,39 @@ def main():
         if not structure_obtained:
             raise Exception("Could not obtain protein structure or sequence. Tried PDB ID: {0}, UniProt ID: {1}".format(pdb_id, uniprot_id))
         
+        prepared_pdb = os.path.join(pdb_dir, f"{protein_id}_prepared.pdb")
+        # Run prepare_receptor4.py to generate PDBQT
         if not prepare_protein_with_autodocktools(input_pdb, prepared_pdbqt):
             raise Exception("Protein preparation with AutoDockTools failed")
-        
+        # Use OpenBabel from MGLTools installation
+        obabel_path = r"C:\Program Files (x86)\MGLTools-1.5.7\OpenBabel-2.3.2\obabel.exe"
+        obabel_cmd = [obabel_path, '-ipdbqt', prepared_pdbqt, '-opdb', '-O', prepared_pdb, '-h']
+        obabel_proc = subprocess.Popen(obabel_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        obabel_out, obabel_err = obabel_proc.communicate()
+        if obabel_proc.returncode != 0 or not os.path.exists(prepared_pdb):
+            log_stderr(f"OpenBabel failed to generate prepared PDB: {obabel_err}")
+            raise Exception(f"OpenBabel failed to generate prepared PDB: {obabel_err}")
+        # Run P2Rank on the prepared PDB (with hydrogens)
         p2rank_dir = os.path.join(pdb_dir, 'p2rank_output')
-        p2rank_result = run_p2rank(input_pdb, p2rank_dir)
-        
+        p2rank_result = run_p2rank(prepared_pdb, p2rank_dir)
         if p2rank_result['status'] == 'error':
-            raise Exception("P2Rank failed: {0}".format(p2rank_result['error']))
-        
+            raise Exception(f"P2Rank failed: {p2rank_result['error']}")
         pockets = p2rank_result.get('pockets', [])
         mean_score = sum(p['score'] for p in pockets) / len(pockets) if pockets else 0
-        
         result = {
-                "status": "success",
-                "protein_id": protein_id,
-                "prepared_files": {
-                "pdb": os.path.relpath(input_pdb, backend_dir),
+            "status": "success",
+            "protein_id": protein_id,
+            "prepared_files": {
+                "pdb": os.path.relpath(prepared_pdb, backend_dir),
                 "pdbqt": os.path.relpath(prepared_pdbqt, backend_dir)
-                },
-                "preparation_settings": settings,
-                "pockets": pockets,
+            },
+            "preparation_settings": settings,
+            "pockets": pockets,
             "p2rank_output_path": os.path.relpath(p2rank_dir, backend_dir),
-                "p2rank_status": "completed",
-                "p2rank_pocket_count": len(pockets),
-                "p2rank_mean_score": round(mean_score, 3)
-            }
-            
+            "p2rank_status": "completed",
+            "p2rank_pocket_count": len(pockets),
+            "p2rank_mean_score": round(mean_score, 3)
+        }
         print(json.dumps(result, indent=2))
         
     except Exception as e:
