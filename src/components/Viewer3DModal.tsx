@@ -84,14 +84,15 @@ const Viewer3DModal: React.FC<Viewer3DModalProps> = ({
   };
 
   useEffect(() => {
-    if (isOpen && data?.id) {
+    const key = type === 'docked-complex' ? data?.combinationId : data?.id;
+    if (isOpen && key) {
       createVisualization();
     } else {
       setStreamlitUrl(null);
       setError(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, data?.id]);
+  }, [isOpen, type, data?.id, data?.combinationId]);
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>

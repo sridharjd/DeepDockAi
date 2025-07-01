@@ -236,7 +236,7 @@ module.exports = (io) => {
                     bestPose.ligand_id,
                     bestPose.pocket_id || null,
                     bestPose.binding_affinity,
-                    bestPose.pose_file_path,
+                    message.output_pdbqt || bestPose.pose_file_path,
                     JSON.stringify(message.poses),
                     JSON.stringify({}), // Optionally store docking_settings
                     req.user.id

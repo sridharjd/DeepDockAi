@@ -104,20 +104,36 @@ function runVinaAndHandle(
       // try { fs.unlinkSync(outputFilePath); } catch (e) { console.log('[dockingWorker][DEBUG] Failed to delete outputFilePath:', e.message); }
 
       // Create combined PDBQT: prepared protein + top pose ligand
+      let combinedFilePath = null;
       try {
         const proteinContent = fs.readFileSync(protein.prepared_pdbqt_path, 'utf8');
         const ligandContent = fs.readFileSync(outputFilePath, 'utf8');
         // Extract first MODEL block from ligandContent
         const modelMatch = ligandContent.match(/(MODEL[\s\S]*?ENDMDL)/);
         const topPose = modelMatch ? modelMatch[1] : ligandContent;
-        const combinedContent = proteinContent + '\n' + topPose;
         const combinedFileName = `combined_complex_${combinationId}${pocketId ? `_${pocketId}` : ''}.pdbqt`;
-        const combinedFilePath = path.join(path.dirname(outputFilePath), combinedFileName);
-        fs.writeFileSync(combinedFilePath, combinedContent, { mode: 0o666 });
+        combinedFilePath = path.join(path.dirname(outputFilePath), combinedFileName);
+        fs.writeFileSync(combinedFilePath, proteinContent + '\n' + topPose, { mode: 0o666 });
         debugLog('Combined protein + top pose ligand written to:', combinedFilePath);
       } catch (e) {
         console.error('[dockingWorker][DEBUG] Failed to create combined complex file:', e.message);
       }
+      // Send output_pdbqt as the combined file (relative to backend root)
+      let relCombinedPath = null;
+      if (combinedFilePath) {
+        relCombinedPath = path.relative(process.cwd(), combinedFilePath).replace(/\\/g, '/');
+      }
+      parentPort.postMessage({
+        type: 'progress',
+        combinationId,
+        progress: 100,
+        step: 'completed',
+        message: `Docking completed for ${protein.name}${pocketId ? ` (pocket ${pocketId})` : ''} and ${ligand.name}`,
+        binding_affinity: bindingAffinity,
+        poses: poses,
+        pocket_id: pocketId,
+        output_pdbqt: relCombinedPath
+      });
       resolve();
     });
   });
@@ -125,10 +141,10 @@ function runVinaAndHandle(
 
 async function runDocking(jobId, combinations, docking_settings) {
   try {
-    const resultsDir = path.join(process.cwd(), 'backend', 'docking_results', jobId);
+    const resultsDir = path.join(process.cwd(), 'docking_results', jobId);
     fs.mkdirSync(resultsDir, { recursive: true });
 
-    const jobTempDir = path.join(process.cwd(), 'backend', 'docking_temp', jobId);
+    const jobTempDir = path.join(process.cwd(), 'docking_temp', jobId);
     if (!fs.existsSync(jobTempDir)) {
       fs.mkdirSync(jobTempDir, { recursive: true });
     }
