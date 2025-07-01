@@ -95,11 +95,12 @@ def main():
         abs_pdb = os.path.abspath(args.pdb_file)
         Chem.MolToPDBFile(mol, args.pdb_file)
         sys.stderr.write(f"[DEBUG] Wrote PDB file: {abs_pdb} (exists: {os.path.exists(abs_pdb)})\n")
+        backend_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
         result = {
             'status': 'success',
             'properties': properties,
-            'sdf_file': args.sdf_file,
-            'pdb_file': args.pdb_file
+            'sdf_file': os.path.relpath(args.sdf_file, backend_root),
+            'pdb_file': os.path.relpath(args.pdb_file, backend_root)
         }
         print(json.dumps(result))
     except Exception as e:

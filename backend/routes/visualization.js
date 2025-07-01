@@ -4,228 +4,71 @@ const path = require('path');
 const router = express.Router();
 const auth = require('../middleware/auth');
 
+function ensureBackendPrefix(p) {
+  if (!p.startsWith('backend/')) return 'backend/' + p.replace(/^\\|^\//, '');
+  return p;
+}
+
 /**
  * @route POST /api/visualization/ligand/:id
- * @desc Create 3D visualization for ligand
+ * @desc Return Streamlit URL for ligand visualization
  * @access Private
  */
 router.post('/ligand/:id', auth, async (req, res) => {
     try {
         const { id } = req.params;
-        const { output_format = 'html' } = req.body;
-        
-        console.log(`[visualization] [DEBUG] Requested ligand visualization for id: ${id}`);
-        // Validate output format
-        const validFormats = ['html', 'png', 'jpg', 'svg'];
-        if (!validFormats.includes(output_format)) {
-            return res.status(400).json({ 
-                error: 'Invalid output format. Supported formats: html, png, jpg, svg' 
-            });
+        // Look up prepared_pdb_path for this ligand
+        const [results] = await req.app.get('db').execute(
+            `SELECT prepared_pdb_path FROM ligands WHERE id = ?`,
+            [id]
+        );
+        if (!results.length || !results[0].prepared_pdb_path) {
+            return res.status(404).json({ error: 'Ligand file not found' });
         }
-        // Run Python visualizer
-        const pythonScript = path.join(__dirname, '../python/molecular_visualizer.py');
-        const args = ['--type', 'ligand', '--id', id, '--output', output_format];
-        console.log(`[visualization] [DEBUG] Python script: ${pythonScript}`);
-        console.log(`[visualization] [DEBUG] Python args: ${args.join(' ')}`);
-        const pythonProcess = spawn('python', [pythonScript, ...args], {
-            cwd: path.join(__dirname, '../python'),
-            stdio: ['pipe', 'pipe', 'pipe']
-        });
-        let stdout = '';
-        let stderr = '';
-        pythonProcess.stdout.on('data', (data) => {
-            stdout += data.toString();
-        });
-        pythonProcess.stderr.on('data', (data) => {
-            stderr += data.toString();
-        });
-        pythonProcess.on('close', async (code) => {
-            console.log(`[visualization] [DEBUG] Python process exited with code: ${code}`);
-            console.log(`[visualization] [DEBUG] Python stdout: ${stdout}`);
-            console.log(`[visualization] [DEBUG] Python stderr: ${stderr}`);
-            if (code !== 0) {
-                console.error(`[visualization] Python process failed with code ${code}`);
-                console.error(`[visualization] stderr: ${stderr}`);
-                return res.status(500).json({ 
-                    error: 'Failed to create visualization',
-                    details: stderr
-                });
-            }
-            try {
-                // Parse the JSON output from Python
-                const lines = stdout.split('\n');
-                let jsonOutput = null;
-                for (const line of lines) {
-                    if (line.trim().startsWith('{') && line.trim().endsWith('}')) {
-                        try {
-                            jsonOutput = JSON.parse(line.trim());
-                            break;
-                        } catch (e) {
-                            // Continue looking for valid JSON
-                        }
-                    }
-                }
-                console.log(`[visualization] [DEBUG] Parsed JSON output:`, jsonOutput);
-                if (!jsonOutput || !jsonOutput.success) {
-                    return res.status(500).json({ 
-                        error: 'Failed to generate visualization',
-                        details: stdout
-                    });
-                }
-                res.json({
-                    success: true,
-                    visualization_data: {
-                        html_content: jsonOutput.html_content,
-                        output_format: output_format,
-                        metadata: jsonOutput.metadata,
-                        molecule_data: jsonOutput.ligand_data
-                    }
-                });
-            } catch (error) {
-                console.error('[visualization] Error processing result:', error);
-                res.status(500).json({ 
-                    error: 'Failed to process visualization result',
-                    details: stdout
-                });
-            }
-        });
-        pythonProcess.on('error', (error) => {
-            console.error('[visualization] Failed to start Python process:', error);
-            res.status(500).json({ 
-                error: 'Failed to start visualization process' 
-            });
-        });
+        // Always prefix with backend/
+        const ligandPath = ensureBackendPrefix(results[0].prepared_pdb_path.replace(/\\/g, '/'));
+        const streamlitUrl = `http://localhost:8501/?ligand=${encodeURIComponent(ligandPath)}`;
+        res.json({ success: true, url: streamlitUrl });
     } catch (error) {
         console.error('[visualization] Error:', error);
-        res.status(500).json({ 
-            error: 'Internal server error' 
-        });
+        res.status(500).json({ error: 'Internal server error' });
     }
 });
 
 /**
  * @route POST /api/visualization/protein/:id
- * @desc Create 3D visualization for protein
+ * @desc Return Streamlit URL for protein visualization
  * @access Private
  */
 router.post('/protein/:id', auth, async (req, res) => {
     try {
         const { id } = req.params;
-        const { output_format = 'html' } = req.body;
-        
-        console.log(`[visualization] Creating 3D visualization for protein ${id}`);
-        
-        // Validate output format
-        const validFormats = ['html', 'png', 'jpg', 'svg'];
-        if (!validFormats.includes(output_format)) {
-            return res.status(400).json({ 
-                error: 'Invalid output format. Supported formats: html, png, jpg, svg' 
-            });
+        // Look up prepared_pdb_path for this protein
+        const [results] = await req.app.get('db').execute(
+            `SELECT prepared_pdb_path FROM proteins WHERE id = ?`,
+            [id]
+        );
+        if (!results.length || !results[0].prepared_pdb_path) {
+            return res.status(404).json({ error: 'Protein file not found' });
         }
-        
-        // Run Python visualizer
-        const pythonScript = path.join(__dirname, '../python/molecular_visualizer.py');
-        const args = ['--type', 'protein', '--id', id, '--output', output_format];
-        
-        // Pass pocket as env variable if present
-        const env = { ...process.env };
-        if (req.body.pocket) {
-            env.POCKET_JSON = JSON.stringify(req.body.pocket);
-        }
-        
-        const pythonProcess = spawn('python', [pythonScript, ...args], {
-            cwd: path.join(__dirname, '../python'),
-            stdio: ['pipe', 'pipe', 'pipe'],
-            env
-        });
-        
-        let stdout = '';
-        let stderr = '';
-        
-        pythonProcess.stdout.on('data', (data) => {
-            stdout += data.toString();
-        });
-        
-        pythonProcess.stderr.on('data', (data) => {
-            stderr += data.toString();
-        });
-        
-        pythonProcess.on('close', async (code) => {
-            if (code !== 0) {
-                console.error(`[visualization] Python process failed with code ${code}`);
-                console.error(`[visualization] stderr: ${stderr}`);
-                return res.status(500).json({ 
-                    error: 'Failed to create visualization',
-                    details: stderr
-                });
-            }
-            
-            try {
-                // Parse the JSON output from Python
-                const lines = stdout.split('\n');
-                let jsonOutput = null;
-                
-                for (const line of lines) {
-                    if (line.trim().startsWith('{') && line.trim().endsWith('}')) {
-                        try {
-                            jsonOutput = JSON.parse(line.trim());
-                            break;
-                        } catch (e) {
-                            // Continue looking for valid JSON
-                        }
-                    }
-                }
-                
-                if (!jsonOutput || !jsonOutput.success) {
-                    return res.status(500).json({ 
-                        error: 'Failed to generate visualization',
-                        details: stdout
-                    });
-                }
-                
-                res.json({
-                    success: true,
-                    visualization_data: {
-                        html_content: jsonOutput.html_content,
-                        output_format: output_format,
-                        metadata: jsonOutput.metadata,
-                        molecule_data: jsonOutput.protein_data
-                    }
-                });
-                
-            } catch (error) {
-                console.error('[visualization] Error processing result:', error);
-                res.status(500).json({ 
-                    error: 'Failed to process visualization result',
-                    details: stdout
-                });
-            }
-        });
-        
-        pythonProcess.on('error', (error) => {
-            console.error('[visualization] Failed to start Python process:', error);
-            res.status(500).json({ 
-                error: 'Failed to start visualization process' 
-            });
-        });
-        
+        // Always prefix with backend/
+        const proteinPath = ensureBackendPrefix(results[0].prepared_pdb_path.replace(/\\/g, '/'));
+        const streamlitUrl = `http://localhost:8501/?protein=${encodeURIComponent(proteinPath)}`;
+        res.json({ success: true, url: streamlitUrl });
     } catch (error) {
         console.error('[visualization] Error:', error);
-        res.status(500).json({ 
-            error: 'Internal server error' 
-        });
+        res.status(500).json({ error: 'Internal server error' });
     }
 });
 
 /**
  * @route POST /api/visualization/docked-complex/:combinationId
- * @desc Create 3D visualization for docked complex (protein + ligand)
+ * @desc Return Streamlit URL for docked complex visualization
  * @access Private
  */
 router.post('/docked-complex/:combinationId', auth, async (req, res) => {
     try {
         const { combinationId } = req.params;
-        const { output_format = 'html' } = req.body;
         // Look up output_pdbqt path from docking_results
         const [results] = await req.app.get('db').execute(
             `SELECT output_pdbqt FROM docking_results WHERE id = ?`,
@@ -234,53 +77,12 @@ router.post('/docked-complex/:combinationId', auth, async (req, res) => {
         if (!results.length || !results[0].output_pdbqt) {
             return res.status(404).json({ error: 'Docked complex file not found' });
         }
-        const pdbqtPath = results[0].output_pdbqt;
-        // Run Python visualizer on the pdbqt file
-        const pythonScript = path.join(__dirname, '../python/molecular_visualizer.py');
-        const args = ['--type', 'protein', '--id', pdbqtPath, '--output', output_format];
-        const pythonProcess = spawn('python', [pythonScript, ...args], {
-            cwd: path.join(__dirname, '../python'),
-            stdio: ['pipe', 'pipe', 'pipe']
-        });
-        let stdout = '';
-        let stderr = '';
-        pythonProcess.stdout.on('data', (data) => { stdout += data.toString(); });
-        pythonProcess.stderr.on('data', (data) => { stderr += data.toString(); });
-        pythonProcess.on('close', async (code) => {
-            if (code !== 0) {
-                return res.status(500).json({ error: 'Failed to create visualization', details: stderr });
-            }
-            try {
-                const lines = stdout.split('\n');
-                let jsonOutput = null;
-                for (const line of lines) {
-                    if (line.trim().startsWith('{') && line.trim().endsWith('}')) {
-                        try {
-                            jsonOutput = JSON.parse(line.trim());
-                            break;
-                        } catch (e) {}
-                    }
-                }
-                if (!jsonOutput || !jsonOutput.success) {
-                    return res.status(500).json({ error: 'Failed to generate visualization', details: stdout });
-                }
-                res.json({
-                    success: true,
-                    visualization_data: {
-                        html_content: jsonOutput.html_content,
-                        output_format: output_format,
-                        metadata: jsonOutput.metadata,
-                        molecule_data: null
-                    }
-                });
-            } catch (error) {
-                res.status(500).json({ error: 'Failed to process visualization result', details: stdout });
-            }
-        });
-        pythonProcess.on('error', (error) => {
-            res.status(500).json({ error: 'Failed to start visualization process' });
-        });
+        // Always prefix with backend/
+        const dockedPath = ensureBackendPrefix(results[0].output_pdbqt.replace(/\\/g, '/'));
+        const streamlitUrl = `http://localhost:8501/?docked=${encodeURIComponent(dockedPath)}`;
+        res.json({ success: true, url: streamlitUrl });
     } catch (error) {
+        console.error('[visualization] Error:', error);
         res.status(500).json({ error: 'Internal server error' });
     }
 });

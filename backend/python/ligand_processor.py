@@ -123,10 +123,11 @@ def main():
             raise Exception(f"MGLTools prepare_ligand4.py failed to generate PDBQT: {err}")
 
         # Output JSON for database
+        backend_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
         result = {
             'status': 'success',
-            'output_pdb': output_pdb,
-            'output_pdbqt': output_pdbqt,
+            'output_pdb': os.path.relpath(output_pdb, backend_root),
+            'output_pdbqt': os.path.relpath(output_pdbqt, backend_root),
             'error': None
         }
         print(json.dumps(result))
