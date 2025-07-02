@@ -108,13 +108,18 @@ function runVinaAndHandle(
       try {
         const proteinContent = fs.readFileSync(protein.prepared_pdbqt_path, 'utf8');
         const ligandContent = fs.readFileSync(outputFilePath, 'utf8');
-        // Extract first MODEL block from ligandContent
         const modelMatch = ligandContent.match(/(MODEL[\s\S]*?ENDMDL)/);
         const topPose = modelMatch ? modelMatch[1] : ligandContent;
+        // Only keep HETATM/ATOM/TER/END lines for ligand
+        const ligandLines = topPose.split(/\r?\n/).filter(line => /^(HETATM|ATOM|TER|END)/.test(line));
+        // Remove END from protein if present (to avoid duplicate END)
+        const proteinLines = proteinContent.split(/\r?\n/).filter(line => !/^END\s*$/.test(line));
+        // Combine protein and ligand
+        const combinedContent = proteinLines.concat(ligandLines).join('\n') + '\nEND\n';
         const combinedFileName = `combined_complex_${combinationId}${pocketId ? `_${pocketId}` : ''}.pdbqt`;
         combinedFilePath = path.join(path.dirname(outputFilePath), combinedFileName);
-        fs.writeFileSync(combinedFilePath, proteinContent + '\n' + topPose, { mode: 0o666 });
-        debugLog('Combined protein + top pose ligand written to:', combinedFilePath);
+        fs.writeFileSync(combinedFilePath, combinedContent, { mode: 0o666 });
+        debugLog('Combined protein + ligand (single model) written to:', combinedFilePath);
       } catch (e) {
         console.error('[dockingWorker][DEBUG] Failed to create combined complex file:', e.message);
       }
