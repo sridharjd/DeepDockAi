@@ -176,9 +176,19 @@ module.exports = (io, openBabelPath) => {
       }
 
       // Fetch SMILES only
-      const smilesResponse = await fetch(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${cid}/property/CanonicalSMILES/JSON`);
+      const smilesResponse = await fetch(`https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid/${cid}/property/SMILES/JSON`);
       const smilesData = await smilesResponse.json();
-      const smiles = smilesData.PropertyTable.Properties[0].CanonicalSMILES;
+
+      if (
+        !smilesData.PropertyTable ||
+        !Array.isArray(smilesData.PropertyTable.Properties) ||
+        !smilesData.PropertyTable.Properties[0] ||
+        !smilesData.PropertyTable.Properties[0].SMILES
+      ) {
+        return res.status(400).json({ error: 'PubChem returned no SMILES for this CID. Please check the CID and try again.' });
+      }
+
+      const smiles = smilesData.PropertyTable.Properties[0].SMILES;
 
       // Save to database with pending status
       const pool = mysql.createPool(dbConfig);
