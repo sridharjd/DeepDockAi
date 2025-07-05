@@ -16,6 +16,23 @@ import Papa from 'papaparse';
 import Viewer3DModal from './Viewer3DModal';
 import JobCreationForm from './JobCreationForm';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { apiClient } from '@/lib/api';
+
+type LigandPropertiesResponse = {
+  status: string;
+  properties: {
+    molecular_weight: number;
+    logP: number;
+    hbd: number;
+    hba: number;
+    rotatable_bonds: number;
+    tpsa: number;
+    lipinski_compliant: boolean;
+    molecular_formula: string;
+    [key: string]: any;
+  };
+  standardized_smiles: string;
+};
 
 const LigandWorkflow = () => {
   const { data: ligands = [], isLoading } = useLigands();
@@ -50,27 +67,83 @@ const LigandWorkflow = () => {
   const handleCreateLigand = useCallback(async () => {
     try {
       if (inputMethod === 'pubchem' && pubchemId) {
-        await fetchFromPubChemMutation.mutateAsync({
+        // Fetch SMILES from PubChem, then calculate properties
+        const pubchemResult = await fetchFromPubChemMutation.mutateAsync({
           cid: pubchemId,
           name: ligandName || `PubChem_${pubchemId}`
         });
+        const smiles = pubchemResult?.smiles_string;
+        if (smiles) {
+          // Call backend to calculate properties and standardize
+          const propRes = await apiClient.request('/ligands/calculate-properties', {
+            method: 'POST',
+            body: JSON.stringify({ smiles })
+          }) as LigandPropertiesResponse;
+          if (propRes?.properties?.molecular_weight > 500) {
+            toast({
+              variant: 'destructive',
+              title: 'Ligand too large',
+              description: 'Molecular weight exceeds 500. Ligand will not be added.'
+            });
+            return;
+          }
+          await createLigandMutation.mutateAsync({
+            name: ligandName || `PubChem_${pubchemId}`,
+            smiles_string: propRes.standardized_smiles,
+            molecular_formula: propRes.properties.molecular_formula,
+            molecular_weight: propRes.properties.molecular_weight,
+            logp: propRes.properties.logP,
+            hbd: propRes.properties.hbd,
+            hba: propRes.properties.hba,
+            rotatable_bonds: propRes.properties.rotatable_bonds,
+            tpsa: propRes.properties.tpsa,
+            lipinski_compliant: propRes.properties.lipinski_compliant,
+            preparation_status: 'pending',
+            preparation_settings: {}
+          });
+        }
         setPubchemId('');
         setLigandName('');
       } else if (inputMethod === 'smiles' && smilesInput) {
-        const ligandData = {
+        // Call backend to calculate properties and standardize
+        const propRes = await apiClient.request('/ligands/calculate-properties', {
+          method: 'POST',
+          body: JSON.stringify({ smiles: smilesInput })
+        }) as LigandPropertiesResponse;
+        if (propRes?.properties?.molecular_weight > 500) {
+          toast({
+            variant: 'destructive',
+            title: 'Ligand too large',
+            description: 'Molecular weight exceeds 500. Ligand will not be added.'
+          });
+          return;
+        }
+        await createLigandMutation.mutateAsync({
           name: ligandName || 'Custom_SMILES',
-          smiles_string: smilesInput,
-          preparation_status: 'pending' as const,
+          smiles_string: propRes.standardized_smiles,
+          molecular_formula: propRes.properties.molecular_formula,
+          molecular_weight: propRes.properties.molecular_weight,
+          logp: propRes.properties.logP,
+          hbd: propRes.properties.hbd,
+          hba: propRes.properties.hba,
+          rotatable_bonds: propRes.properties.rotatable_bonds,
+          tpsa: propRes.properties.tpsa,
+          lipinski_compliant: propRes.properties.lipinski_compliant,
+          preparation_status: 'pending',
           preparation_settings: {}
-        };
-        await createLigandMutation.mutateAsync(ligandData);
+        });
         setSmilesInput('');
         setLigandName('');
       }
     } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Error',
+        description: error?.response?.data?.error || error.message || 'Failed to add ligand',
+      });
       console.error('Create ligand error:', error);
     }
-  }, [inputMethod, pubchemId, smilesInput, ligandName, fetchFromPubChemMutation, createLigandMutation]);
+  }, [inputMethod, pubchemId, smilesInput, ligandName, fetchFromPubChemMutation, createLigandMutation, toast]);
 
   const handleFileUpload = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -99,18 +172,44 @@ const LigandWorkflow = () => {
 
   const handleProcessCsv = useCallback(async () => {
     if (csvData.length === 0) return;
-
     for (const row of csvData) {
       try {
-        const ligandData = {
+        const smiles = row.canonicalsmiles || row.CANONICALSMILES || row.smiles || row.SMILES;
+        if (!smiles) continue;
+        // Call backend to calculate properties and standardize
+        const propRes = await apiClient.request('/ligands/calculate-properties', {
+          method: 'POST',
+          body: JSON.stringify({ smiles })
+        }) as LigandPropertiesResponse;
+        if (propRes?.properties?.molecular_weight > 500) {
+          toast({
+            variant: 'destructive',
+            title: 'Ligand too large',
+            description: `Ligand ${row.name || ''} MW > 500. Skipped.`
+          });
+          continue;
+        }
+        await createLigandMutation.mutateAsync({
           name: row.name || 'CSV_Ligand',
-          smiles_string: row.canonicalsmiles || row.CANONICALSMILES || row.smiles || row.SMILES,
+          smiles_string: propRes.standardized_smiles,
+          molecular_formula: propRes.properties.molecular_formula,
+          molecular_weight: propRes.properties.molecular_weight,
+          logp: propRes.properties.logP,
+          hbd: propRes.properties.hbd,
+          hba: propRes.properties.hba,
+          rotatable_bonds: propRes.properties.rotatable_bonds,
+          tpsa: propRes.properties.tpsa,
+          lipinski_compliant: propRes.properties.lipinski_compliant,
           pubchem_id: row.pubchem_id || row.cid,
-          preparation_status: 'pending' as const,
+          preparation_status: 'pending',
           preparation_settings: {}
-        };
-        await createLigandMutation.mutateAsync(ligandData);
+        });
       } catch (error) {
+        toast({
+          variant: 'destructive',
+          title: 'Error',
+          description: error?.response?.data?.error || error.message || 'Failed to add ligand',
+        });
         console.error('Error processing CSV row:', error);
       }
     }
@@ -173,7 +272,7 @@ const LigandWorkflow = () => {
 
   const handleDeleteSelected = useCallback(() => {
     selectedLigandIds.forEach(id => {
-      deleteLigandMutation.mutate(id);
+      deleteLigandMutation.mutate({ id });
     });
     setSelectedLigandIds([]);
   }, [selectedLigandIds, deleteLigandMutation]);

@@ -3,7 +3,7 @@ const mysql = require('mysql2/promise');
 const { v4: uuidv4 } = require('uuid');
 const authenticateToken = require('../middleware/auth');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { Worker } = require('worker_threads');
 const { pool } = require('../config/database'); // Fix database import path
 const fs = require('fs');
@@ -40,8 +40,7 @@ module.exports = (io, openBabelPath) => {
     try {
       const pool = mysql.createPool(dbConfig);
       const ligandId = uuidv4();
-      
-      const {
+      let {
         name,
         pubchem_id = null,
         smiles_string = null,
@@ -58,6 +57,39 @@ module.exports = (io, openBabelPath) => {
         preparation_status = 'pending',
         preparation_settings = {}
       } = req.body;
+
+      // If SMILES provided, standardize and calculate properties first
+      if (smiles_string) {
+        const python3Executable = 'python';
+        const ligandRdkitScript = path.join(__dirname, '../python/ligand_rdkit_processor.py');
+        const args = [ligandRdkitScript, '--smiles', smiles_string, '--properties-only'];
+        const proc = spawnSync(python3Executable, args, { encoding: 'utf-8' });
+        if (proc.error) throw proc.error;
+        if (proc.status !== 0) {
+          await pool.end();
+          return res.status(400).json({ error: 'RDKit error', details: proc.stderr || proc.stdout });
+        }
+        const result = JSON.parse(proc.stdout);
+        if (result.status !== 'success') {
+          await pool.end();
+          return res.status(400).json({ error: 'RDKit error', details: result.error });
+        }
+        // Block if MW > 500
+        if (result.properties && result.properties.molecular_weight > 500) {
+          await pool.end();
+          return res.status(400).json({ error: 'Molecular weight exceeds 500. Ligand not allowed.' });
+        }
+        // Use standardized SMILES and properties
+        smiles_string = result.standardized_smiles;
+        molecular_formula = result.properties.molecular_formula;
+        molecular_weight = result.properties.molecular_weight;
+        logp = result.properties.logP;
+        hbd = result.properties.hbd;
+        hba = result.properties.hba;
+        rotatable_bonds = result.properties.rotatable_bonds;
+        tpsa = result.properties.tpsa;
+        lipinski_compliant = result.properties.lipinski_compliant;
+      }
 
       const [result] = await pool.execute(
         `INSERT INTO ligands (
@@ -463,6 +495,29 @@ module.exports = (io, openBabelPath) => {
       res.status(500).json({ error: error.message });
     } finally {
       if (connection) connection.release();
+    }
+  });
+
+  // Calculate properties and standardize ligand (RDKit)
+  router.post('/calculate-properties', authenticateToken, async (req, res) => {
+    try {
+      const { smiles } = req.body;
+      if (!smiles) return res.status(400).json({ error: 'SMILES is required' });
+      const python3Executable = 'python';
+      const ligandRdkitScript = path.join(__dirname, '../python/ligand_rdkit_processor.py');
+      const args = [ligandRdkitScript, '--smiles', smiles, '--properties-only'];
+      const proc = spawnSync(python3Executable, args, { encoding: 'utf-8' });
+      if (proc.error) throw proc.error;
+      if (proc.status !== 0) {
+        return res.status(400).json({ error: 'RDKit error', details: proc.stderr || proc.stdout });
+      }
+      const result = JSON.parse(proc.stdout);
+      if (result.status !== 'success') {
+        return res.status(400).json({ error: 'RDKit error', details: result.error });
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err.message });
     }
   });
 
