@@ -28,6 +28,15 @@ export interface Protein {
     ph: number;
     output_format: 'pdbqt' | 'pdb' | 'mol2';
   };
+  prepared_pdb_path?: string;
+  prepared_pdbqt_path?: string;
+  p2rank_output_path?: string;
+  p2rank_status?: string;
+  p2rank_error_message?: string;
+  p2rank_completed_at?: string;
+  p2rank_settings?: any;
+  p2rank_pocket_count?: number;
+  p2rank_mean_score?: number;
   resolution?: number;
   method?: string;
   chains?: string;

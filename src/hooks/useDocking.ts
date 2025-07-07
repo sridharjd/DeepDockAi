@@ -165,3 +165,20 @@ export const useCancelDocking = () => {
     },
   });
 };
+
+export const useCombinedPDBDownload = () => {
+  // Returns a function to fetch the combined PDB for a given combinationId
+  return async (combinationId: string) => {
+    const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000';
+    const url = `${backendUrl}/docking/combined-pdb/${combinationId}`;
+    const response = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to fetch combined PDB: ${response.statusText}`);
+    }
+    // Return the blob for download or visualization
+    return await response.blob();
+  };
+};

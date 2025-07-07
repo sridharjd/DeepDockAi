@@ -45,7 +45,7 @@ const mysql = require('mysql2/promise');
   // Routes - Register specific routes first
   app.use('/api/auth', require('./routes/auth'));
   app.use('/api/proteins-fasta', require('./routes/proteins-fasta'));
-  app.use('/api/protein-processing', require('./routes/proteins-process'));
+  app.use('/api/proteins-process', require('./routes/proteins-process'));
   app.use('/api/visualization', require('./routes/visualization'));
 
   // Routes with Socket.IO - Register after specific routes

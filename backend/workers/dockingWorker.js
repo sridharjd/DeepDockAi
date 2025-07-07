@@ -6,6 +6,9 @@ const os = require('os');
 const { v4: uuidv4 } = require('uuid');
 const { spawn } = require('child_process');
 
+// Combined PDB for visualization is now generated on-demand in the /docking/combined-pdb/:combinationId route.
+// No changes needed in this worker for combined PDB visualization.
+
 if (isMainThread) {
   throw new Error('This file should only be run as a Worker thread');
 }
@@ -105,6 +108,7 @@ function runVinaAndHandle(
 
       // Create combined PDBQT: prepared protein + top pose ligand
       let combinedFilePath = null;
+      let combinedPdbPath = null;
       try {
         const proteinContent = fs.readFileSync(protein.prepared_pdbqt_path, 'utf8');
         const ligandContent = fs.readFileSync(outputFilePath, 'utf8');
@@ -120,6 +124,40 @@ function runVinaAndHandle(
         combinedFilePath = path.join(path.dirname(outputFilePath), combinedFileName);
         fs.writeFileSync(combinedFilePath, combinedContent, { mode: 0o666 });
         debugLog('Combined protein + ligand (single model) written to:', combinedFilePath);
+
+        // --- Create combined PDB for visualization ---
+        // Derive prepared protein PDB path from PDBQT path
+        let preparedPdbPath = protein.prepared_pdbqt_path
+          .replace(/\\/g, '/')
+          .replace('/pdbqt/', '/pdb/')
+          .replace('_prepared.pdbqt', '_prepared.pdb');
+        if (!fs.existsSync(preparedPdbPath)) {
+          // Try absolute path if not found
+          preparedPdbPath = path.join(path.dirname(path.dirname(protein.prepared_pdbqt_path)), 'pdb', path.basename(protein.prepared_pdbqt_path).replace('_prepared.pdbqt', '_prepared.pdb'));
+        }
+        if (fs.existsSync(preparedPdbPath)) {
+          // Write ligand pose to temp file
+          const tmpDir = path.join(path.dirname(outputFilePath), 'tmp');
+          if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
+          const ligandPdbqtPath = path.join(tmpDir, `ligand_${combinationId}.pdbqt`);
+          const ligandPdbPath = path.join(tmpDir, `ligand_${combinationId}.pdb`);
+          fs.writeFileSync(ligandPdbqtPath, ligandLines.join('\n'), 'utf8');
+          // Convert ligand PDBQT to PDB using Open Babel
+          try {
+            execSync(`obabel "${ligandPdbqtPath}" -O "${ligandPdbPath}"`);
+            // Merge protein PDB and ligand PDB
+            const proteinPdbLines = fs.readFileSync(preparedPdbPath, 'utf8').split(/\r?\n/).filter(l => !/^END\s*$/.test(l));
+            const ligandPdbLines = fs.readFileSync(ligandPdbPath, 'utf8').split(/\r?\n/).filter(l => l.startsWith('HETATM'));
+            const combinedPdbLines = proteinPdbLines.concat(ligandPdbLines).concat(['END']);
+            combinedPdbPath = path.join(path.dirname(outputFilePath), `combined_complex_${combinationId}${pocketId ? `_${pocketId}` : ''}.pdb`);
+            fs.writeFileSync(combinedPdbPath, combinedPdbLines.join('\n'), 'utf8');
+            debugLog('Combined protein + ligand (PDB) written to:', combinedPdbPath);
+          } catch (e) {
+            debugLog('Open Babel conversion or PDB merge failed:', e.message);
+          }
+        } else {
+          debugLog('Prepared protein PDB not found for combined PDB creation:', preparedPdbPath);
+        }
       } catch (e) {
         console.error('[dockingWorker][DEBUG] Failed to create combined complex file:', e.message);
       }

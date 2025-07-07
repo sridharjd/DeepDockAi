@@ -7,6 +7,17 @@ import urllib.error
 import subprocess
 import shutil
 from datetime import datetime
+try:
+    from Bio.PDB import PDBParser, PDBIO, Select
+except ImportError:
+    sys.stderr.write('Biopython is required for advanced PDB cleaning. Install with: conda install -c conda-forge biopython\n')
+    sys.exit(1)
+try:
+    from pdbfixer import PDBFixer
+    from openmm.app import PDBFile
+except ImportError:
+    sys.stderr.write('PDBFixer is required for fixing missing residues. Install with: conda install -c conda-forge pdbfixer openmm\n')
+    sys.exit(1)
 
 # --- Configuration ---
 JAVA_HOME = os.getenv('JAVA_HOME', r"C:\Program Files\Eclipse Adoptium\jdk-17.0.15.6-hotspot")
@@ -129,7 +140,7 @@ def run_p2rank(pdb_path, output_dir):
     
     return {'status': 'success', 'pockets': pockets}
 
-def prepare_protein_with_autodocktools(input_pdb, output_pdbqt):
+def prepare_protein_with_autodocktools(input_pdb, output_pdbqt, settings=None):
     """Prepare protein using AutoDockTools by calling the prepare_receptor4.py script."""
     try:
         mgltools_python = r"C:\Program Files (x86)\MGLTools-1.5.7\python.exe"
@@ -140,13 +151,18 @@ def prepare_protein_with_autodocktools(input_pdb, output_pdbqt):
         if not os.path.exists(prepare_receptor_script):
             raise Exception("prepare_receptor4.py script not found at: " + prepare_receptor_script)
 
+        # Build command with robust flags for accurate PDB to PDBQT conversion
         cmd = [
             mgltools_python,
             prepare_receptor_script,
             '-r', input_pdb,
             '-o', output_pdbqt,
-            '-A', 'checkhydrogens'  # Add hydrogens, merge non-polar H, add Gasteiger charges
+            '-A', 'checkhydrogens',
+            '-w', 'remove',
+            '-e', 'remove',
+            '-U', 'nphs_lps_waters_nonstdres'
         ]
+        log_stderr(f"Running prepare_receptor4.py with command: {' '.join(cmd)}")
         
         process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         stdout, stderr = process.communicate()
@@ -169,6 +185,22 @@ def prepare_protein_with_autodocktools(input_pdb, output_pdbqt):
             error_message += "STDERR: " + stderr
             raise Exception(error_message)
         
+        # Filter the prepared_pdbqt to remove water and heteroatoms, just like for the PDB
+        def is_standard_atom_pdbqt(line):
+            if not (line.startswith('ATOM') or line.startswith('HETATM')):
+                return False
+            resname = line[17:20].strip()
+            if resname == 'HOH':
+                return False
+            standard_aas = {'ALA','ARG','ASN','ASP','CYS','GLN','GLU','GLY','HIS','ILE','LEU','LYS','MET','PHE','PRO','SER','THR','TRP','TYR','VAL'}
+            return resname in standard_aas
+        tmp_pdbqt = output_pdbqt + '.tmp'
+        with open(output_pdbqt, 'r') as fin, open(tmp_pdbqt, 'w') as fout:
+            for line in fin:
+                if is_standard_atom_pdbqt(line) or not (line.startswith('ATOM') or line.startswith('HETATM')):
+                    fout.write(line)
+        os.replace(tmp_pdbqt, output_pdbqt)
+        
         return True
     except Exception as e:
         log_stderr("Error in protein preparation: {0}".format(str(e)))
@@ -189,6 +221,7 @@ def main():
         sequence = protein.get('sequence')
         
         log_stderr("Processing protein {0}: PDB={1}, UniProt={2}".format(protein_id, pdb_id, uniprot_id))
+        log_stderr("Preparation settings: {0}".format(json.dumps(settings, indent=2)))
         
         # Correctly join paths for backend directory structure
         backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -234,20 +267,47 @@ def main():
                 structure_obtained = True
         
         if not structure_obtained:
-            raise Exception("Could not obtain protein structure or sequence. Tried PDB ID: {0}, UniProt ID: {1}".format(pdb_id, uniprot_id))
+            error_msg = "Could not obtain protein structure or sequence."
+            if pdb_id:
+                error_msg += f" PDB ID '{pdb_id}' not found or invalid."
+            if uniprot_id:
+                error_msg += f" UniProt ID '{uniprot_id}' not found or invalid."
+            if sequence:
+                error_msg += " Provided sequence could not be processed."
+            raise Exception(error_msg)
         
+        fixed_pdb = os.path.join(pdb_dir, f"{protein_id}_fixed.pdb")
+        fixer = PDBFixer(filename=input_pdb)
+        fixer.findMissingResidues()
+        fixer.findMissingAtoms()
+        fixer.addMissingAtoms()
+        fixer.addMissingHydrogens(pH=7.0)
+        with open(fixed_pdb, 'w') as f:
+            PDBFile.writeFile(fixer.topology, fixer.positions, f)
+        # Biopython cleaning, output to prepared_pdb
         prepared_pdb = os.path.join(pdb_dir, f"{protein_id}_prepared.pdb")
-        # Run prepare_receptor4.py to generate PDBQT
-        if not prepare_protein_with_autodocktools(input_pdb, prepared_pdbqt):
+        class ProteinSelect(Select):
+            def accept_residue(self, residue):
+                standard_aas = {'ALA','ARG','ASN','ASP','CYS','GLN','GLU','GLY','HIS','ILE','LEU','LYS','MET','PHE','PRO','SER','THR','TRP','TYR','VAL'}
+                return residue.get_resname() in standard_aas
+        parser = PDBParser(QUIET=True)
+        structure = parser.get_structure("protein", fixed_pdb)
+        # Detect missing residues after fixing
+        for chain in structure[0]:
+            residues = [res for res in chain.get_residues() if res.id[0] == ' ']
+            res_nums = [res.id[1] for res in residues]
+            if res_nums:  # Only check for missing residues if there are residues
+                missing = [i for i in range(min(res_nums), max(res_nums)) if i not in res_nums]
+                if missing:
+                    log_stderr(f"Warning: Missing residues in chain {chain.id}: {missing}")
+            else:
+                log_stderr(f"Warning: Chain {chain.id} has no standard residues")
+        io = PDBIO()
+        io.set_structure(structure)
+        io.save(prepared_pdb, ProteinSelect())
+        # Use prepared_pdb for all further steps
+        if not prepare_protein_with_autodocktools(prepared_pdb, prepared_pdbqt, settings):
             raise Exception("Protein preparation with AutoDockTools failed")
-        # Use OpenBabel from MGLTools installation
-        obabel_path = r"C:\Program Files (x86)\MGLTools-1.5.7\OpenBabel-2.3.2\obabel.exe"
-        obabel_cmd = [obabel_path, '-ipdbqt', prepared_pdbqt, '-opdb', '-O', prepared_pdb, '-h']
-        obabel_proc = subprocess.Popen(obabel_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        obabel_out, obabel_err = obabel_proc.communicate()
-        if obabel_proc.returncode != 0 or not os.path.exists(prepared_pdb):
-            log_stderr(f"OpenBabel failed to generate prepared PDB: {obabel_err}")
-            raise Exception(f"OpenBabel failed to generate prepared PDB: {obabel_err}")
         # Run P2Rank on the prepared PDB (with hydrogens)
         p2rank_dir = os.path.join(pdb_dir, 'p2rank_output')
         p2rank_result = run_p2rank(prepared_pdb, p2rank_dir)
@@ -267,7 +327,8 @@ def main():
             "p2rank_output_path": os.path.relpath(p2rank_dir, backend_dir),
             "p2rank_status": "completed",
             "p2rank_pocket_count": len(pockets),
-            "p2rank_mean_score": round(mean_score, 3)
+            "p2rank_mean_score": round(mean_score, 3),
+            "visualization_note": "For ribbon/cartoon visualization, use the PDB file. PDBQT is for docking and will appear as ball-and-stick."
         }
         print(json.dumps(result, indent=2))
         

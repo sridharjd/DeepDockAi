@@ -119,8 +119,30 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
           });
           return;
         }
+        
+        // Fetch sequence from UniProt API
+        try {
+          const response = await fetch(`https://rest.uniprot.org/uniprotkb/${uniprotId.toUpperCase()}.fasta`);
+          if (!response.ok) {
+            throw new Error(`Failed to fetch UniProt sequence: ${response.status}`);
+          }
+          const data = await response.text();
+          const lines = data.trim().split('\n');
+          if (lines.length > 1) {
+            sequence = lines.slice(1).join(''); // Remove header line and join sequence
+          } else {
+            throw new Error('Invalid FASTA format from UniProt');
+          }
+        } catch (error: any) {
+          toast({
+            variant: "destructive",
+            title: "Error",
+            description: `Failed to fetch UniProt sequence: ${error.message}`,
+          });
+          throw error;
+        }
+        
         uniprot_id_value = uniprotId;
-        // Optionally, fetch sequence from UniProt API here if needed
       } else if (inputMethod === 'file') {
         if (!selectedFile) {
           toast({
@@ -131,9 +153,26 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
           return;
         }
         
-        // Read file content
+        // Read file content and validate
         const fileContent = await selectedFile.text();
+        const fileExtension = selectedFile.name.split('.').pop()?.toLowerCase();
+        
+        // Validate file content based on extension
+        if (fileExtension === 'pdb' || fileExtension === 'pdbqt') {
+          // Check if it's a valid PDB/PDBQT file
+          if (!fileContent.includes('ATOM') && !fileContent.includes('HETATM')) {
+            toast({
+              variant: "destructive",
+              title: "Error",
+              description: "Invalid PDB/PDBQT file format",
+            });
+            return;
+          }
+          sequence = fileContent;
+        } else {
+          // Treat as FASTA sequence
         sequence = fileContent;
+        }
       } else if (inputMethod === 'sequence') {
         if (!fastaSequence.trim()) {
           toast({
@@ -180,6 +219,16 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
   };
 
   const handlePrepareProteins = async (proteinIds: string[]) => {
+    // Validate preparation settings
+    if (!preparationSettings.add_hydrogens && !preparationSettings.assign_charges) {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: "At least one of 'Add Hydrogens' or 'Assign Charges' must be enabled",
+      });
+      return;
+    }
+
     try {
       for (const proteinId of proteinIds) {
         // Update status to processing
@@ -188,8 +237,9 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
           data: { preparation_status: 'processing' }
         });
 
+        try {
         // Call Python processing endpoint
-        const response = await fetch('/api/protein-processing/process', {
+          const response = await fetch('/api/proteins-process/process', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -202,19 +252,46 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
         });
 
         if (!response.ok) {
-          throw new Error('Failed to process protein');
+            const errorData = await response.json().catch(() => ({ error: 'Network error' }));
+            throw new Error(errorData.error || `HTTP error! status: ${response.status}`);
         }
 
         const result = await response.json();
 
-        // Update protein with results
+          // Update protein with results based on backend response structure
+          if (result.status === 'success') {
+            await updateProteinMutation.mutateAsync({
+              id: proteinId,
+              data: {
+                preparation_status: 'completed',
+                prepared_pdb_path: result.prepared_files?.pdb || null,
+                prepared_pdbqt_path: result.prepared_files?.pdbqt || null,
+                pockets: result.pockets || [],
+                p2rank_output_path: result.p2rank_output_path || null,
+                p2rank_status: result.p2rank_status || 'completed',
+                p2rank_pocket_count: result.p2rank_pocket_count || 0,
+                p2rank_mean_score: result.p2rank_mean_score || null,
+              },
+            });
+          } else {
+            await updateProteinMutation.mutateAsync({
+              id: proteinId,
+              data: {
+                preparation_status: 'failed',
+              },
+            });
+            throw new Error(result.error || 'Protein preparation failed');
+          }
+        } catch (processingError: any) {
+          // Update protein status to failed
         await updateProteinMutation.mutateAsync({
           id: proteinId,
           data: {
-            preparation_status: result.results[0]?.status === 'success' ? 'completed' : 'failed',
-            prepared_sequence: result.results[0]?.pdbqt_content || null,
+              preparation_status: 'failed',
           },
         });
+          throw processingError;
+        }
       }
 
       toast({

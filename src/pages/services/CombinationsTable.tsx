@@ -72,12 +72,12 @@ const CombinationsTable = ({ combinations, onSelectCombination }) => {
                       className="absolute left-0 mt-1 bg-white border rounded shadow z-10 min-w-[120px]"
                     >
                       <a
-                        href={`/backend/docking_results/${comb.job_id}/combined_complex_${comb.id}${comb.pocket_id ? `_${comb.pocket_id}` : ''}.pdbqt`}
-                        download={`combined_complex_${comb.id}${comb.pocket_id ? `_${comb.pocket_id}` : ''}.pdbqt`}
+                        href={`/backend/docking_results/${comb.job_id}/combined_complex_${comb.id}${comb.pocket_id ? `_${comb.pocket_id}` : ''}.pdb`}
+                        download={`combined_complex_${comb.id}${comb.pocket_id ? `_${comb.pocket_id}` : ''}.pdb`}
                         className="block px-3 py-2 text-sm hover:bg-gray-100"
                         onClick={e => { e.stopPropagation(); setOpenMenuId(null); }}
                       >
-                        Download PDBQT
+                        Download PDB
                       </a>
                     </div>
                   )}

@@ -89,13 +89,14 @@ router.post('/docked-complex/:combinationId', auth, async (req, res) => {
         }
         let combinedPath = dockRows[0].output_pdbqt.replace(/\\/g, '/'); // Normalize slashes
         console.log('[DEBUG] Raw output_pdbqt from DB:', combinedPath);
-        // If path starts with 'docking_results/', do NOT prefix with 'backend/'
-        if (!combinedPath.startsWith('backend/') && !combinedPath.startsWith('docking_results/')) {
+        // Detect if path is absolute (Windows or Unix)
+        const isAbsolute = require('path').isAbsolute(combinedPath) || /^[A-Za-z]:[\\/]/.test(combinedPath);
+        if (!isAbsolute && !combinedPath.startsWith('backend/') && !combinedPath.startsWith('docking_results/')) {
             combinedPath = 'backend/' + combinedPath.replace(/^\/*/, '');
         }
         const fs = require('fs');
         const path = require('path');
-        const absPath = path.join(process.cwd(), combinedPath);
+        const absPath = isAbsolute ? combinedPath : path.join(process.cwd(), combinedPath);
         console.log('[DEBUG] Checking for combined file at:', absPath);
         if (!fs.existsSync(absPath)) {
             return res.status(404).json({ error: 'Combined complex file not found' });

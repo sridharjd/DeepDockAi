@@ -4,6 +4,8 @@ const path = require('path');
 const { v4: uuidv4 } = require('uuid');
 const authenticateToken = require('../middleware/auth');
 const { pool } = require('../config/database');
+const { execSync } = require('child_process');
+const fs = require('fs');
 
 function runVinaAndHandle(
   vinaCommand,
@@ -18,7 +20,6 @@ function runVinaAndHandle(
   return new Promise((resolve) => {
     const { parentPort } = require('worker_threads');
     const { spawn } = require('child_process');
-    const fs = require('fs');
 
     let vinaStdout = '';
     let vinaStderr = '';
@@ -217,6 +218,10 @@ module.exports = (io) => {
               if (newStatus === 'completed' && message.binding_affinity !== undefined && message.poses && message.poses.length > 0) {
                 const bestPose = message.poses[0];
                 // Upsert docking_results row for this combination
+                let outputPdbPath = message.output_pdbqt || bestPose.pose_file_path;
+                if (outputPdbPath.endsWith('.pdbqt')) {
+                  outputPdbPath = outputPdbPath.replace(/\.pdbqt$/, '.pdb');
+                }
                 await pool.execute(
                   `INSERT INTO docking_results (id, job_id, protein_id, ligand_id, pocket_id, status, progress, binding_affinity, output_pdbqt, pose_data, docking_settings, created_by, completed_at, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, 'completed', 100, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())
@@ -236,7 +241,7 @@ module.exports = (io) => {
                     bestPose.ligand_id,
                     bestPose.pocket_id || null,
                     bestPose.binding_affinity,
-                    message.output_pdbqt || bestPose.pose_file_path,
+                    outputPdbPath,
                     JSON.stringify(message.poses),
                     JSON.stringify({}), // Optionally store docking_settings
                     req.user.id
@@ -600,6 +605,66 @@ module.exports = (io) => {
 
     } catch (error) {
       console.error('Cancel docking job error:', error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Add endpoint to generate combined PDB for visualization
+  router.get('/combined-pdb/:combinationId', authenticateToken, async (req, res) => {
+    try {
+      const { combinationId } = req.params;
+      // Get combination info from DB
+      const [[comb]] = await pool.execute(
+        `SELECT jc.*, p.prepared_pdb_path, dr.output_pdbqt
+         FROM job_combinations jc
+         JOIN proteins p ON jc.protein_id = p.id
+         LEFT JOIN docking_results dr ON dr.id = jc.id
+         WHERE jc.id = ?`,
+        [combinationId]
+      );
+      if (!comb) return res.status(404).json({ error: 'Combination not found' });
+      if (!comb.prepared_pdb_path || !comb.output_pdbqt) {
+        return res.status(400).json({ error: 'Prepared PDB or docking result not found' });
+      }
+      const backendRoot = path.join(__dirname, '..');
+      const proteinPdbPath = path.join(backendRoot, comb.prepared_pdb_path);
+      const dockingPdbqtPath = path.join(backendRoot, comb.output_pdbqt);
+      // Extract top ligand pose (first MODEL or all HETATM/ATOM if no MODEL)
+      const pdbqtContent = fs.readFileSync(dockingPdbqtPath, 'utf8');
+      let ligandPdbqt = '';
+      const modelMatch = pdbqtContent.match(/MODEL[\s\S]*?ENDMDL/);
+      if (modelMatch) {
+        ligandPdbqt = modelMatch[0];
+      } else {
+        // fallback: all HETATM/ATOM lines after protein
+        const lines = pdbqtContent.split(/\r?\n/);
+        ligandPdbqt = lines.filter(l => l.startsWith('HETATM') || l.startsWith('ATOM')).join('\n');
+      }
+      // Write ligand pose to temp file
+      const tmpDir = path.join(backendRoot, 'temp');
+      if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
+      const ligandPdbqtPath = path.join(tmpDir, `ligand_${combinationId}.pdbqt`);
+      const ligandPdbPath = path.join(tmpDir, `ligand_${combinationId}.pdb`);
+      fs.writeFileSync(ligandPdbqtPath, ligandPdbqt, 'utf8');
+      // Convert ligand PDBQT to PDB using Open Babel
+      try {
+        execSync(`obabel "${ligandPdbqtPath}" -O "${ligandPdbPath}"`);
+      } catch (e) {
+        return res.status(500).json({ error: 'Open Babel conversion failed', details: e.message });
+      }
+      // Merge protein PDB and ligand PDB
+      const proteinLines = fs.readFileSync(proteinPdbPath, 'utf8').split(/\r?\n/).filter(l => !/^END\s*$/.test(l));
+      const ligandLines = fs.readFileSync(ligandPdbPath, 'utf8').split(/\r?\n/).filter(l => l.startsWith('HETATM'));
+      const combinedLines = proteinLines.concat(ligandLines).concat(['END']);
+      const combinedPdbPath = path.join(tmpDir, `combined_${combinationId}.pdb`);
+      fs.writeFileSync(combinedPdbPath, combinedLines.join('\n'), 'utf8');
+      // Stream the combined PDB file
+      res.setHeader('Content-Type', 'chemical/x-pdb');
+      res.setHeader('Content-Disposition', `attachment; filename=combined_${combinationId}.pdb`);
+      const filestream = fs.createReadStream(combinedPdbPath);
+      filestream.pipe(res);
+    } catch (error) {
+      console.error('Combined PDB error:', error);
       res.status(500).json({ error: error.message });
     }
   });
