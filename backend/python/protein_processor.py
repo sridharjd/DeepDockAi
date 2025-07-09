@@ -256,6 +256,9 @@ def main():
             with open(input_pdb, 'w') as f:
                 f.write(sequence)
             structure_obtained = True
+            # Check if the written file is a valid PDB (must contain ATOM or HETATM)
+            if not any(line.startswith('ATOM') or line.startswith('HETATM') for line in open(input_pdb)):
+                raise Exception("No valid PDB structure could be obtained for this protein. Please check the PDB ID or provide a valid structure.")
         
         if not structure_obtained and uniprot_id:
             log_stderr("Attempting to fetch sequence from UniProt for {0}".format(uniprot_id))
