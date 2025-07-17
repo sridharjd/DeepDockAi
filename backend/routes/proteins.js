@@ -2,6 +2,7 @@ const express = require('express');
 const mysql = require('mysql2/promise');
 const { v4: uuidv4 } = require('uuid');
 const authenticateToken = require('../middleware/auth');
+const https = require('https');
 
 module.exports = (io) => {
   const router = express.Router();
@@ -25,6 +26,40 @@ module.exports = (io) => {
       return defaultValue;
     }
   };
+
+  // Helper to check PDB ID via RCSB GraphQL
+  async function checkPdbDownloadable(pdb_id) {
+    return new Promise((resolve) => {
+      const query = `query structure($id: String!) { entry(entry_id: $id) { pdbx_database_status { pdb_format_compatible } rcsb_accession_info { initial_release_date } } }`;
+      const variables = { id: pdb_id.toUpperCase() };
+      const data = JSON.stringify({ query, variables });
+      const req = https.request({
+        hostname: 'data.rcsb.org',
+        path: '/graphql',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      }, (res) => {
+        let body = '';
+        res.on('data', (chunk) => { body += chunk; });
+        res.on('end', () => {
+          try {
+            const resp = JSON.parse(body);
+            const entry = resp.data?.entry;
+            if (!entry || !entry.pdbx_database_status?.pdb_format_compatible) {
+              resolve({ valid: false, message: 'PDB ID is not downloadable or not yet released. Please check the PDB ID.' });
+            } else {
+              resolve({ valid: true });
+            }
+          } catch {
+            resolve({ valid: false, message: 'Could not validate PDB ID. Please check your connection or try again.' });
+          }
+        });
+      });
+      req.on('error', () => resolve({ valid: false, message: 'Could not validate PDB ID. Please check your connection or try again.' }));
+      req.write(data);
+      req.end();
+    });
+  }
 
   // Get all proteins for authenticated user
   router.get('/', authenticateToken, async (req, res) => {
@@ -71,6 +106,15 @@ module.exports = (io) => {
         pockets = [],
         selected = false
       } = req.body;
+
+      // If pdb_id is provided, validate it before inserting
+      if (pdb_id) {
+        const check = await checkPdbDownloadable(pdb_id);
+        if (!check.valid) {
+          await pool.end();
+          return res.status(400).json({ error: check.message });
+        }
+      }
 
       const [result] = await pool.execute(
         `INSERT INTO proteins (

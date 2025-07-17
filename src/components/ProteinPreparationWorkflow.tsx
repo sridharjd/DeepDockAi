@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -33,6 +33,8 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
   const [selectedProtein, setSelectedProtein] = useState<any>(null);
   const [selectedProteins, setSelectedProteins] = useState<string[]>([]);
   const [uniprotId, setUniprotId] = useState('');
+  const [pdbIdValid, setPdbIdValid] = useState<boolean | null>(null);
+  const [pdbIdWarning, setPdbIdWarning] = useState<string | null>(null);
 
   // Preparation settings
   const [preparationSettings, setPreparationSettings] = useState({
@@ -54,6 +56,39 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
   const updateProteinMutation = useUpdateProtein();
   const deleteProteinMutation = useDeleteProtein();
   const { toast } = useToast();
+
+  useEffect(() => {
+    if (inputMethod === 'pdb_id' && pdbId) {
+      setPdbIdValid(null);
+      setPdbIdWarning(null);
+      fetch('https://data.rcsb.org/graphql', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: `query structure($id: String!) { entry(entry_id: $id) { pdbx_database_status { pdb_format_compatible } rcsb_accession_info { initial_release_date } } }`,
+          variables: { id: pdbId.toUpperCase() }
+        })
+      })
+        .then(res => res.json())
+        .then(data => {
+          const entry = data.data?.entry;
+          if (!entry || !entry.pdbx_database_status?.pdb_format_compatible) {
+            setPdbIdValid(false);
+            setPdbIdWarning('PDB ID is not downloadable or not yet released. Please check the PDB ID.');
+          } else {
+            setPdbIdValid(true);
+            setPdbIdWarning(null);
+          }
+        })
+        .catch(() => {
+          setPdbIdValid(false);
+          setPdbIdWarning('Could not validate PDB ID. Please check your connection or try again.');
+        });
+    } else {
+      setPdbIdValid(null);
+      setPdbIdWarning(null);
+    }
+  }, [inputMethod, pdbId]);
 
   const handleCreateProtein = async () => {
     try {
@@ -183,6 +218,15 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
           return;
         }
         sequence = fastaSequence;
+      }
+
+      if (inputMethod === 'pdb_id' && pdbIdValid === false) {
+        toast({
+          variant: 'destructive',
+          title: 'Invalid PDB ID',
+          description: pdbIdWarning || 'The entered PDB ID is not valid or not downloadable.'
+        });
+        return;
       }
 
       const proteinData = {
@@ -510,6 +554,9 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                         placeholder="e.g., 1ABC"
                         maxLength={4}
                       />
+                      {inputMethod === 'pdb_id' && pdbIdWarning && (
+                        <div style={{ color: 'red', marginTop: 4 }}>{pdbIdWarning}</div>
+                      )}
                     </div>
                   )}
 
@@ -556,7 +603,7 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                     </div>
                   )}
 
-                  <Button onClick={handleCreateProtein} disabled={createProteinMutation.isPending}>
+                  <Button onClick={handleCreateProtein} disabled={createProteinMutation.isPending || (inputMethod === 'pdb_id' && pdbIdValid === false)}>
                     {createProteinMutation.isPending ? 'Adding...' : 'Add Protein'}
                   </Button>
                 </CardContent>
