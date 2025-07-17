@@ -469,7 +469,10 @@ module.exports = (io) => {
       res.json({ 
         status: 'success',
         jobId,
-        message: 'Docking job started successfully'
+        message: 'Docking job started successfully',
+        summary: {
+          total_combinations: combinations.length
+        }
       });
 
     } catch (error) {

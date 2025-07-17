@@ -46,7 +46,8 @@ export const useCreateLigand = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: (ligand: Omit<Ligand, 'id' | 'created_by' | 'created_at' | 'updated_at'>) => {
+    // Accept 'id' as optional for deduplication
+    mutationFn: (ligand: Omit<Ligand, 'created_by' | 'created_at' | 'updated_at'>) => {
       if (!user) throw new Error('User not authenticated');
       return apiClient.createLigand(ligand);
     },

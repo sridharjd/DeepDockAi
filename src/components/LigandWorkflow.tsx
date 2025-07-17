@@ -88,6 +88,8 @@ const LigandWorkflow = () => {
             return;
           }
           await createLigandMutation.mutateAsync({
+            id: pubchemResult.id, // Pass the id from PubChem fetch
+            pubchem_id: pubchemResult.pubchem_id, // Pass the pubchem_id from PubChem fetch
             name: ligandName || `PubChem_${pubchemId}`,
             smiles_string: propRes.standardized_smiles,
             molecular_formula: propRes.properties.molecular_formula,
@@ -104,6 +106,7 @@ const LigandWorkflow = () => {
         }
         setPubchemId('');
         setLigandName('');
+        return;
       } else if (inputMethod === 'smiles' && smilesInput) {
         // Call backend to calculate properties and standardize
         const propRes = await apiClient.request('/ligands/calculate-properties', {

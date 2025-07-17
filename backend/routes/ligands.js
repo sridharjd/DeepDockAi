@@ -39,7 +39,7 @@ module.exports = (io, openBabelPath) => {
   router.post('/', authenticateToken, async (req, res) => {
     try {
       const pool = mysql.createPool(dbConfig);
-      const ligandId = uuidv4();
+      let ligandId = uuidv4();
       let {
         name,
         pubchem_id = null,
@@ -91,21 +91,60 @@ module.exports = (io, openBabelPath) => {
         lipinski_compliant = result.properties.lipinski_compliant;
       }
 
-      const [result] = await pool.execute(
-        `INSERT INTO ligands (
-          id, name, pubchem_id, smiles_string, prepared_smiles, molecular_formula,
-          molecular_weight, logp, hbd, hba, rotatable_bonds, tpsa, lipinski_compliant,
-          description, preparation_status, preparation_settings, selected, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          ligandId, name, pubchem_id, smiles_string, prepared_smiles, molecular_formula,
-          molecular_weight, logp, hbd, hba, rotatable_bonds, tpsa, lipinski_compliant,
-          description, preparation_status, JSON.stringify(preparation_settings), false, req.user.id
-        ]
-      );
+      // Check for existing ligand by pubchem_id and created_by (pending status)
+      let existingRows = [];
+      if (pubchem_id) {
+        [existingRows] = await pool.execute(
+          'SELECT id FROM ligands WHERE pubchem_id = ? AND created_by = ? AND preparation_status = "pending"',
+          [pubchem_id, req.user.id]
+        );
+      }
+      // Fallback: try by id if pubchem_id not present or not found
+      if ((!pubchem_id || existingRows.length === 0) && req.body.id) {
+        [existingRows] = await pool.execute(
+          'SELECT id FROM ligands WHERE id = ? AND created_by = ? AND preparation_status = "pending"',
+          [req.body.id, req.user.id]
+        );
+      }
 
-      await pool.end();
-      res.status(201).json({ id: ligandId, message: 'Ligand created successfully' });
+      if (existingRows && existingRows.length > 0) {
+        // Update the existing row
+        ligandId = existingRows[0].id;
+        console.log(`[LIGAND DEBUG] Updating existing ligand row: id=${ligandId}, pubchem_id=${pubchem_id}, user=${req.user.id}`);
+        await pool.execute(
+          `UPDATE ligands SET
+            name = ?, smiles_string = ?, prepared_smiles = ?, molecular_formula = ?,
+            molecular_weight = ?, logp = ?, hbd = ?, hba = ?, rotatable_bonds = ?, tpsa = ?,
+            lipinski_compliant = ?, description = ?, preparation_status = ?, preparation_settings = ?, selected = ?, updated_at = NOW()
+            WHERE id = ?`,
+          [
+            name, smiles_string, prepared_smiles, molecular_formula,
+            molecular_weight, logp, hbd, hba, rotatable_bonds, tpsa, lipinski_compliant,
+            description, preparation_status, JSON.stringify(preparation_settings), false, ligandId
+          ]
+        );
+        await pool.end();
+        console.log(`[LIGAND DEBUG] Ligand updated: id=${ligandId}`);
+        return res.status(200).json({ id: ligandId, message: 'Ligand updated successfully' });
+      } else {
+        // Insert as before if not found
+        console.log(`[LIGAND DEBUG] Inserting new ligand row: pubchem_id=${pubchem_id}, user=${req.user.id}`);
+        await pool.execute(
+          `INSERT INTO ligands (
+            id, name, pubchem_id, smiles_string, prepared_smiles, molecular_formula,
+            molecular_weight, logp, hbd, hba, rotatable_bonds, tpsa, lipinski_compliant,
+            description, preparation_status, preparation_settings, selected, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            ligandId, name, pubchem_id, smiles_string, prepared_smiles, molecular_formula,
+            molecular_weight, logp, hbd, hba, rotatable_bonds, tpsa, lipinski_compliant,
+            description, preparation_status, JSON.stringify(preparation_settings), false, req.user.id
+          ]
+        );
+        await pool.end();
+        console.log(`[LIGAND DEBUG] Ligand inserted: id=${ligandId}`);
+        return res.status(201).json({ id: ligandId, message: 'Ligand created successfully' });
+      }
     } catch (error) {
       console.error('Create ligand error:', error);
       res.status(500).json({ error: 'Failed to create ligand' });
@@ -225,7 +264,7 @@ module.exports = (io, openBabelPath) => {
       // Save to database with pending status
       const pool = mysql.createPool(dbConfig);
       const ligandId = uuidv4();
-      
+      console.log(`[LIGAND DEBUG] Inserting new ligand from PubChem: id=${ligandId}, pubchem_id=${cid}, user=${req.user.id}, smiles=${smiles}`);
       await pool.execute(
         `INSERT INTO ligands (
           id, name, pubchem_id, smiles_string, preparation_status, 
@@ -244,6 +283,7 @@ module.exports = (io, openBabelPath) => {
       );
 
       await pool.end();
+      console.log(`[LIGAND DEBUG] PubChem ligand inserted: id=${ligandId}`);
       res.status(201).json({ 
         id: ligandId, 
         name: name || `PubChem_${cid}`,
