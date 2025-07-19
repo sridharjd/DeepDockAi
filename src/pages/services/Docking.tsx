@@ -43,10 +43,17 @@ const Docking = () => {
     const protein_ids = readyProteins.map(p => p.id);
     const ligand_ids = readyLigands.map(l => l.id);
 
+    // Build a job name: first protein id + total combinations + random alphanumeric
+    const firstProteinId = readyProteins[0]?.id || 'protein';
+    const totalCombinations = readyProteins.length * readyLigands.length;
+    const randomString = Math.random().toString(36).substring(2, 8).toUpperCase();
+    const jobName = `Docking: ${firstProteinId}_${totalCombinations}_${randomString}`;
+
     runDockingMutation.mutate({
       protein_ids,
       ligand_ids,
-      docking_settings: dockingSettings
+      docking_settings: dockingSettings,
+      job_name: jobName,
     });
   };
 
@@ -271,6 +278,7 @@ const Docking = () => {
                   <main className="flex-1 p-6 bg-slate-50">
                     {selectedJob ? (
                       <>
+                        {/* <h2 className="font-bold text-xl mb-1">{selectedJob?.job_name || selectedJob?.name || `Docking ${selectedJob?.protein_count ?? ''} proteins vs ${selectedJob?.ligand_count ?? ''} ligands`}</h2> */}
                         <JobSummaryPanel job={selectedJob} />
                         <AnalysisToolbar job={selectedJob} />
                         <CombinationsTable

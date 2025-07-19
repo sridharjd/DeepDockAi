@@ -8,10 +8,21 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { useCreateJob } from '@/hooks/useJobs';
 
+interface Pocket {
+  id: string;
+  score: number;
+}
+interface Protein {
+  id: string;
+  name: string;
+  pockets?: Pocket[];
+  // ...other fields as needed
+}
+
 interface JobCreationFormProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  selectedProteins: string[];
+  selectedProteins: Protein[];
   selectedLigands: string[];
 }
 
@@ -30,11 +41,20 @@ const JobCreationForm: React.FC<JobCreationFormProps> = ({
   });
 
   const createJobMutation = useCreateJob();
+  const [showGlobalDockingWarning, setShowGlobalDockingWarning] = useState(false);
+  const [selectedPockets, setSelectedPockets] = useState<Record<string, string>>({});
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     
     if (selectedProteins.length === 0 || selectedLigands.length === 0) {
+      return;
+    }
+
+    // Check if all selected proteins have a pocket selected
+    const missingPocket = selectedProteins.some(p => !selectedPockets[p.id]);
+    if (missingPocket) {
+      setShowGlobalDockingWarning(true);
       return;
     }
 
@@ -45,7 +65,7 @@ const JobCreationForm: React.FC<JobCreationFormProps> = ({
       job_type: formData.job_type,
       status: 'pending' as const,
       progress: 0,
-      protein_id: selectedProteins[0],
+      protein_id: selectedProteins[0].id,
       ligand_id: selectedLigands[0],
       docking_settings: {
         exhaustiveness: formData.exhaustiveness,
@@ -128,6 +148,31 @@ const JobCreationForm: React.FC<JobCreationFormProps> = ({
               />
             </div>
           </div>
+
+          {selectedProteins.map(protein => (
+            <div key={protein.id} style={{ marginBottom: 12 }}>
+              <div>{protein.name}</div>
+              <select
+                value={selectedPockets[protein.id] || ''}
+                onChange={e => setSelectedPockets({ ...selectedPockets, [protein.id]: e.target.value })}
+              >
+                <option value="">Select Pocket</option>
+                {(protein.pockets || []).map(pocket => (
+                  <option key={pocket.id} value={pocket.id}>
+                    {pocket.id} (Score: {pocket.score})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+
+          {showGlobalDockingWarning && (
+            <div style={{ color: 'orange', marginBottom: 8 }}>
+              Warning: You have not selected a pocket for all proteins. Docking will be performed globally (not recommended). Are you sure you want to continue?
+              <button onClick={() => { setShowGlobalDockingWarning(false); /* proceed with global docking */ }}>Yes, continue</button>
+              <button onClick={() => setShowGlobalDockingWarning(false)}>Cancel</button>
+            </div>
+          )}
 
           <div className="flex justify-end space-x-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

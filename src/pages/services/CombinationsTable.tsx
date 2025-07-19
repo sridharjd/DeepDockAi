@@ -29,30 +29,30 @@ const CombinationsTable = ({ combinations, onSelectCombination }) => {
   return (
     <div className="bg-white rounded shadow p-4">
       <h4 className="font-semibold mb-2">Combinations</h4>
-      <table className="w-full text-sm">
+      <table className="w-full text-sm table-fixed border-separate border-spacing-y-1">
         <thead>
-          <tr>
-            <th>Protein</th>
-            <th>Ligand</th>
-            <th>Pocket</th>
-            <th>Status</th>
-            <th>Best Affinity</th>
-            <th>Actions</th>
+          <tr className="bg-gray-100">
+            <th className="px-3 py-2 text-left font-semibold">Protein</th>
+            <th className="px-3 py-2 text-left font-semibold">Ligand</th>
+            <th className="px-3 py-2 text-left font-semibold">Pocket</th>
+            <th className="px-3 py-2 text-left font-semibold">Status</th>
+            <th className="px-3 py-2 text-left font-semibold">Best Affinity</th>
+            <th className="px-3 py-2 text-left font-semibold">Actions</th>
           </tr>
         </thead>
         <tbody>
           {combinations?.map(comb => (
-            <tr key={comb.id} className="hover:bg-blue-50">
-              <td>{comb.protein_name}</td>
-              <td>{comb.ligand_name}</td>
-              <td>{comb.pocket_id || '-'}</td>
-              <td>{comb.status}</td>
-              <td>
+            <tr key={comb.id} className="hover:bg-blue-50 border-b">
+              <td className="px-3 py-2 align-middle">{comb.protein_name}</td>
+              <td className="px-3 py-2 align-middle">{comb.ligand_name}</td>
+              <td className="px-3 py-2 align-middle">{comb.pocket_id || '-'}</td>
+              <td className="px-3 py-2 align-middle">{comb.status}</td>
+              <td className="px-3 py-2 align-middle">
                 {comb.binding_affinity !== undefined
                   ? `${Number(comb.binding_affinity).toFixed(2)}`
                   : 'N/A'}
               </td>
-              <td className="flex gap-2 items-center">
+              <td className="px-3 py-2 align-middle flex gap-2 items-center">
                 <button className="text-blue-600 underline" onClick={e => { e.stopPropagation(); onSelectCombination(comb); }} title="Visualize 3D">
                   <EyeIcon />
                 </button>

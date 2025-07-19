@@ -7,8 +7,16 @@ const AnalysisToolbar = ({ job }) => {
 
   return (
     <div className="mb-4 flex gap-4 items-center">
-      <div>Best Affinity: <span className="font-bold text-green-700">{best !== null ? best : 'N/A'}</span></div>
-      <div>Worst Affinity: <span className="font-bold text-red-700">{worst !== null ? worst : 'N/A'}</span></div>
+      {allAffinities && allAffinities.length === 1 ? (
+        <div>
+          Best Affinity: <span className="font-bold text-green-700">{best !== null ? best : 'N/A'}</span>
+        </div>
+      ) : (
+        <>
+          <div>Best Affinity: <span className="font-bold text-green-700">{best !== null ? best : 'N/A'}</span></div>
+          <div>Worst Affinity: <span className="font-bold text-red-700">{worst !== null ? worst : 'N/A'}</span></div>
+        </>
+      )}
       {/* Add export, filter, or chart buttons here */}
     </div>
   );

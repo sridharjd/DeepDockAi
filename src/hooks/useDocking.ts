@@ -10,6 +10,9 @@ const socket = io(import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000');
 export interface DockingResult {
   id: string;
   name: string;
+  job_name?: string;
+  protein_count?: number;
+  ligand_count?: number;
   description?: string;
   job_type: 'docking';
   status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
@@ -116,13 +119,14 @@ export const useRunDocking = () => {
   const { toast } = useToast();
   
   return useMutation({
-    mutationFn: ({ protein_ids, ligand_ids, docking_settings }: { 
+    mutationFn: ({ protein_ids, ligand_ids, docking_settings, job_name }: { 
       protein_ids: string[]; 
       ligand_ids: string[]; 
-      docking_settings: any 
+      docking_settings: any;
+      job_name?: string;
     }) => {
       if (!user) throw new Error('User not authenticated');
-      return apiClient.runDocking({ protein_ids, ligand_ids, docking_settings });
+      return apiClient.runDocking({ protein_ids, ligand_ids, docking_settings, job_name });
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['docking-results'] });

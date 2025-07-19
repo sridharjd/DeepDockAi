@@ -48,6 +48,32 @@ const GridSetupModal: React.FC<GridSetupModalProps> = ({
     onOpenChange(false);
   };
 
+  const handleAutoGrid = () => {
+    if (!protein?.structure) return;
+    const atoms = protein.structure.atoms || [];
+    if (atoms.length === 0) return;
+    const xs = atoms.map(a => a.x);
+    const ys = atoms.map(a => a.y);
+    const zs = atoms.map(a => a.z);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    const minZ = Math.min(...zs), maxZ = Math.max(...zs);
+    const center = {
+      x: (maxX + minX) / 2,
+      y: (maxY + minY) / 2,
+      z: (maxZ + minZ) / 2
+    };
+    const size = {
+      x: maxX - minX + 4,
+      y: maxY - minY + 4,
+      z: maxZ - minZ + 4
+    };
+    setGridSettings({ ...gridSettings, center_x: center.x, center_y: center.y, center_z: center.z, size_x: size.x, size_y: size.y, size_z: size.z });
+    setAutoGridMessage('Grid set to protein bounding box.');
+  };
+
+  const [autoGridMessage, setAutoGridMessage] = useState<string | null>(null);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
@@ -186,6 +212,11 @@ const GridSetupModal: React.FC<GridSetupModalProps> = ({
                   }
                 </p>
               </div>
+
+              <Button onClick={handleAutoGrid} className="w-full">
+                Auto Grid (Protein Bounding Box)
+              </Button>
+              {autoGridMessage && <div className="text-green-600 text-sm mt-2">{autoGridMessage}</div>}
             </CardContent>
           </Card>
 

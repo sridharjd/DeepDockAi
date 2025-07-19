@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
@@ -31,6 +31,23 @@ const PocketDetectionView: React.FC<PocketDetectionViewProps> = ({ protein, onVi
   const [selectedPocket, setSelectedPocket] = useState<any | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
+  // Default select only Rank 1 pocket on mount if enabled and none selected
+  useEffect(() => {
+    if (
+      pocketSelectionEnabled &&
+      protein.pockets &&
+      protein.pockets.length > 0 &&
+      selectedPocketIds.length === 0 &&
+      onSelectPocket
+    ) {
+      const rank1Pocket = protein.pockets.find((p: any) => p.rank === 1);
+      if (rank1Pocket) {
+        onSelectPocket(rank1Pocket.id);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pocketSelectionEnabled, protein.pockets, selectedPocketIds.length]);
+
   // Guard against null or undefined pockets array
   if (!protein.pockets || !Array.isArray(protein.pockets) || protein.pockets.length === 0) {
     return (
@@ -62,19 +79,45 @@ const PocketDetectionView: React.FC<PocketDetectionViewProps> = ({ protein, onVi
         <CardContent>
           <ScrollArea className="h-[400px]">
             <div className="space-y-4">
-              {protein.pockets.map((pocket) => (
-                <div key={pocket.id || Math.random()} className="p-4 border rounded-md">
-                  <div className="flex justify-between items-center">
-                    <div className="text-sm font-medium">Rank: {pocket.rank || 'N/A'}</div>
-                    <Badge variant={(pocket.score || 0) > 0.5 ? "default" : "secondary"}>
-                      Score: {(pocket.score || 0).toFixed(3)}
-                    </Badge>
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-2">
-                    Center (x, y, z): {pocket.center?.x?.toFixed(2) || 'N/A'}, {pocket.center?.y?.toFixed(2) || 'N/A'}, {pocket.center?.z?.toFixed(2) || 'N/A'}
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-1 truncate">
-                    Residues: {Array.isArray(pocket.residues) ? pocket.residues.join(', ') : 'N/A'}
+              {pocketSelectionEnabled && protein.pockets && protein.pockets.length > 0 && (
+                <div className="mb-2 text-xs text-red-600">
+                  By default, only Rank 1 pocket is selected. Use Select All to select all pockets.
+                </div>
+              )}
+              {pocketSelectionEnabled && protein.pockets && protein.pockets.length > 0 && (
+                <div className="flex items-center mb-2">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={e => onSelectAll(e.target.checked)}
+                  />
+                  <span className="ml-2 text-sm">Select All Pockets</span>
+                </div>
+              )}
+              {protein.pockets.map((pocket: any) => (
+                <div key={pocket.id} className="p-4 border rounded-md flex items-center">
+                  {pocketSelectionEnabled && (
+                    <input
+                      type="checkbox"
+                      checked={selectedPocketIds.includes(pocket.id)}
+                      onChange={() => onSelectPocket(pocket.id)}
+                      className="mr-2"
+                    />
+                  )}
+                  <div className="flex-1">
+                    <div className="flex justify-between items-center">
+                      <div className="text-sm font-medium">Rank: {pocket.rank}</div>
+                      <span className="ml-2 text-xs bg-gray-200 px-2 py-1 rounded">Score: {pocket.score.toFixed(3)}</span>
+                      <button className="ml-4 text-blue-600 underline text-xs" onClick={() => onViewPocket(pocket)}>
+                        View
+                      </button>
+                    </div>
+                    <div className="text-xs text-muted-foreground mt-2">
+                      Center (x, y, z): {pocket.center?.x?.toFixed(2) || 'N/A'}, {pocket.center?.y?.toFixed(2) || 'N/A'}, {pocket.center?.z?.toFixed(2) || 'N/A'}
+                    </div>
+                    <div className="text-xs text-muted-foreground mt-1 truncate">
+                      Residues: {pocket.residues.join(', ')}
+                    </div>
                   </div>
                 </div>
               ))}

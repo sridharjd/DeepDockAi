@@ -162,7 +162,7 @@ class ApiClient {
     return this.request<void>(`/docking/${id}/cancel`, { method: 'POST' });
   }
 
-  async runDocking(data: { protein_ids: string[]; ligand_ids: string[]; docking_settings: any }) {
+  async runDocking(data: { protein_ids: string[]; ligand_ids: string[]; docking_settings: any; job_name?: string }) {
     return this.request<any>('/docking/run', {
       method: 'POST',
       body: JSON.stringify(data),
