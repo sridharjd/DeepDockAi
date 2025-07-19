@@ -7,17 +7,30 @@ import urllib.error
 import subprocess
 import shutil
 from datetime import datetime
+import json as pyjson
+import ssl
+
+# --- Utility Functions ---
+def log_stderr(message):
+    """Writes a message to stderr."""
+    sys.stderr.write(str(message) + '\n')
+    sys.stderr.flush()
+
 try:
     from Bio.PDB import PDBParser, PDBIO, Select
 except ImportError:
-    sys.stderr.write('Biopython is required for advanced PDB cleaning. Install with: conda install -c conda-forge biopython\n')
+    log_stderr('Biopython is required for advanced PDB cleaning. Install with: conda install -c conda-forge biopython')
     sys.exit(1)
+
+# Make PDBFixer optional - if not available, skip missing residue fixing
+PDBFIXER_AVAILABLE = False
 try:
     from pdbfixer import PDBFixer
     from openmm.app import PDBFile
+    PDBFIXER_AVAILABLE = True
 except ImportError:
-    sys.stderr.write('PDBFixer is required for fixing missing residues. Install with: conda install -c conda-forge pdbfixer openmm\n')
-    sys.exit(1)
+    log_stderr('PDBFixer not available - skipping missing residue fixing. Install with: conda install -c conda-forge pdbfixer openmm')
+    PDBFIXER_AVAILABLE = False
 
 # --- Configuration ---
 JAVA_HOME = os.getenv('JAVA_HOME', r"C:\Program Files\Eclipse Adoptium\jdk-17.0.15.6-hotspot")
@@ -38,14 +51,46 @@ P2RANK_CMD = [
     'predict'
 ]
 
-# --- Utility Functions ---
-def log_stderr(message):
-    """Writes a message to stderr."""
-    sys.stderr.write(str(message) + '\n')
-    sys.stderr.flush()
+def check_pdb_downloadable(pdb_id):
+    """Check via RCSB GraphQL API if the PDB entry is released and downloadable."""
+    url = "https://data.rcsb.org/graphql"
+    query = """
+    query structure($id: String!) {
+      entry(entry_id: $id) {
+        rcsb_id
+        pdbx_database_status { pdb_format_compatible }
+        rcsb_accession_info { initial_release_date }
+      }
+    }
+    """
+    variables = {"id": pdb_id.upper()}
+    data = pyjson.dumps({"query": query, "variables": variables}).encode('utf-8')
+    req = urllib.request.Request(url, data=data, headers={'Content-Type': 'application/json'})
+    try:
+        # Some environments need to ignore SSL verification
+        context = ssl._create_unverified_context()
+        with urllib.request.urlopen(req, context=context, timeout=20) as resp:
+            resp_json = pyjson.loads(resp.read().decode('utf-8'))
+            entry = resp_json.get('data', {}).get('entry')
+            if not entry:
+                return False, "PDB ID not found in RCSB database."
+            status = entry.get('pdbx_database_status', {})
+            if not status or not status.get('pdb_format_compatible'):
+                return False, "PDB entry exists but is not downloadable as PDB format."
+            release = entry.get('rcsb_accession_info', {}).get('initial_release_date')
+            if not release:
+                return False, "PDB entry is not yet released."
+            return True, None
+    except Exception as e:
+        return False, f"Error checking PDB status: {e}"
 
 def download_pdb(pdb_id, output_path):
     """Download PDB file from RCSB PDB."""
+    # Check if downloadable first
+    ok, warn = check_pdb_downloadable(pdb_id)
+    if not ok:
+        log_stderr(f"WARNING: {warn} Please enter a valid PDB ID or check if the structure is downloadable from RCSB.")
+        return False
     url = "https://files.rcsb.org/download/{0}.pdb".format(pdb_id.upper())
     try:
         response = urllib.request.urlopen(url, timeout=60)
@@ -107,7 +152,7 @@ def fetch_uniprot_sequence(uniprot_id):
         return None
 
 def run_p2rank(pdb_path, output_dir):
-    """Run P2Rank pocket detection on a PDB file."""
+    import csv
     if not os.path.exists(output_dir):
         os.makedirs(output_dir)
     
@@ -121,23 +166,46 @@ def run_p2rank(pdb_path, output_dir):
     
     base = os.path.splitext(os.path.basename(pdb_path))[0]
     pred_csv = os.path.join(output_dir, "{0}.pdb_predictions.csv".format(base))
+    log_stderr(f"[DEBUG] Looking for P2Rank CSV at: {pred_csv}")
     pockets = []
     
     if os.path.exists(pred_csv):
-        with open(pred_csv) as f:
-            header = f.readline().strip().split(',')
-            for line in f:
-                parts = line.strip().split(',')
-                if len(parts) == len(header):
+        # Read the entire file first to debug
+        with open(pred_csv, 'r') as f:
+            all_lines = f.readlines()
+        log_stderr(f"[DEBUG] CSV file has {len(all_lines)} lines")
+        log_stderr(f"[DEBUG] CSV file contents:")
+        for i, line in enumerate(all_lines):
+            log_stderr(f"[DEBUG] Line {i}: {repr(line)}")
+        
+        with open(pred_csv, newline='') as f:
+            reader = csv.DictReader(f, skipinitialspace=True)
+            log_stderr(f"[DEBUG] CSV header: {reader.fieldnames}")
+            for row in reader:
+                log_stderr(f"[DEBUG] Parsed row: {row}")
+                try:
+                    # Strip whitespace from all values
+                    stripped_row = {k.strip(): v.strip() if v else '' for k, v in row.items()}
+                    log_stderr(f"[DEBUG] Stripped row: {stripped_row}")
                     pockets.append({
-                        'id': parts[0],
-                        'rank': int(parts[1]),
-                        'score': float(parts[2]),
-                        'center': {'x': float(parts[6]), 'y': float(parts[7]), 'z': float(parts[8])},
-                        'size': {'x': 20.0, 'y': 20.0, 'z': 20.0},  # Default size
-                        'residues': parts[10].split() if len(parts) > 10 and parts[10] else [],
+                        'id': stripped_row.get('name', ''),
+                        'rank': int(stripped_row.get('rank', '0')),
+                        'score': float(stripped_row.get('score', '0')),
+                        'center': {
+                            'x': float(stripped_row.get('center_x', '0')),
+                            'y': float(stripped_row.get('center_y', '0')),
+                            'z': float(stripped_row.get('center_z', '0'))
+                        },
+                        'size': {'x': 20.0, 'y': 20.0, 'z': 20.0},
+                        'residues': stripped_row.get('residue_ids', '').split() if stripped_row.get('residue_ids') else [],
+                        'surface_points': int(stripped_row.get('sas_points', '0')) if stripped_row.get('sas_points') else 0,
                     })
-    
+                    log_stderr(f"[DEBUG] Added pocket: {pockets[-1]}")
+                except Exception as e:
+                    log_stderr(f"Error parsing pocket row: {row} ({e})")
+    else:
+        log_stderr(f"[DEBUG] P2Rank CSV not found at: {pred_csv}")
+    log_stderr(f"[DEBUG] Final pockets array: {pockets}")
     return {'status': 'success', 'pockets': pockets}
 
 def prepare_protein_with_autodocktools(input_pdb, output_pdbqt, settings=None):
@@ -280,13 +348,18 @@ def main():
             raise Exception(error_msg)
         
         fixed_pdb = os.path.join(pdb_dir, f"{protein_id}_fixed.pdb")
-        fixer = PDBFixer(filename=input_pdb)
-        fixer.findMissingResidues()
-        fixer.findMissingAtoms()
-        fixer.addMissingAtoms()
-        fixer.addMissingHydrogens(pH=7.0)
-        with open(fixed_pdb, 'w') as f:
-            PDBFile.writeFile(fixer.topology, fixer.positions, f)
+        if PDBFIXER_AVAILABLE:
+            fixer = PDBFixer(filename=input_pdb)
+            fixer.findMissingResidues()
+            fixer.findMissingAtoms()
+            fixer.addMissingAtoms()
+            fixer.addMissingHydrogens(pH=7.0)
+            with open(fixed_pdb, 'w') as f:
+                PDBFile.writeFile(fixer.topology, fixer.positions, f)
+        else:
+            log_stderr("PDBFixer not available, skipping missing residue fixing.")
+            shutil.copy2(input_pdb, fixed_pdb)
+
         # Biopython cleaning, output to prepared_pdb
         prepared_pdb = os.path.join(pdb_dir, f"{protein_id}_prepared.pdb")
         class ProteinSelect(Select):
@@ -314,6 +387,7 @@ def main():
         # Run P2Rank on the prepared PDB (with hydrogens)
         p2rank_dir = os.path.join(pdb_dir, 'p2rank_output')
         p2rank_result = run_p2rank(prepared_pdb, p2rank_dir)
+        log_stderr(f"[DEBUG] p2rank_result: {p2rank_result}")
         if p2rank_result['status'] == 'error':
             raise Exception(f"P2Rank failed: {p2rank_result['error']}")
         pockets = p2rank_result.get('pockets', [])
@@ -333,6 +407,7 @@ def main():
             "p2rank_mean_score": round(mean_score, 3),
             "visualization_note": "For ribbon/cartoon visualization, use the PDB file. PDBQT is for docking and will appear as ball-and-stick."
         }
+        log_stderr(f"[DEBUG] Final result JSON: {json.dumps(result, indent=2)}")
         print(json.dumps(result, indent=2))
         
     except Exception as e:

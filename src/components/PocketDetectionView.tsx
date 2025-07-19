@@ -39,7 +39,7 @@ const PocketDetectionView: React.FC<PocketDetectionViewProps> = ({ protein, onVi
           <CardTitle>Detected Pockets</CardTitle>
         </CardHeader>
         <CardContent>
-          <p>No pockets detected or data is still loading.</p>
+          <div>No pockets detected or data is still loading.</div>
         </CardContent>
       </Card>
     );
@@ -63,18 +63,18 @@ const PocketDetectionView: React.FC<PocketDetectionViewProps> = ({ protein, onVi
           <ScrollArea className="h-[400px]">
             <div className="space-y-4">
               {protein.pockets.map((pocket) => (
-                <div key={pocket.id} className="p-4 border rounded-md">
+                <div key={pocket.id || Math.random()} className="p-4 border rounded-md">
                   <div className="flex justify-between items-center">
-                    <div className="text-sm font-medium">Rank: {pocket.rank}</div>
-                    <Badge variant={pocket.score > 0.5 ? "default" : "secondary"}>
-                      Score: {pocket.score.toFixed(3)}
+                    <div className="text-sm font-medium">Rank: {pocket.rank || 'N/A'}</div>
+                    <Badge variant={(pocket.score || 0) > 0.5 ? "default" : "secondary"}>
+                      Score: {(pocket.score || 0).toFixed(3)}
                     </Badge>
                   </div>
                   <div className="text-xs text-muted-foreground mt-2">
-                    Center (x, y, z): {pocket.center.x.toFixed(2)}, {pocket.center.y.toFixed(2)}, {pocket.center.z.toFixed(2)}
+                    Center (x, y, z): {pocket.center?.x?.toFixed(2) || 'N/A'}, {pocket.center?.y?.toFixed(2) || 'N/A'}, {pocket.center?.z?.toFixed(2) || 'N/A'}
                   </div>
                   <div className="text-xs text-muted-foreground mt-1 truncate">
-                    Residues: {pocket.residues.join(', ')}
+                    Residues: {Array.isArray(pocket.residues) ? pocket.residues.join(', ') : 'N/A'}
                   </div>
                 </div>
               ))}
