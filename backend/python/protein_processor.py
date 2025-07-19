@@ -187,6 +187,34 @@ def run_p2rank(pdb_path, output_dir):
                     # Strip whitespace from all values
                     stripped_row = {k.strip(): v.strip() if v else '' for k, v in row.items()}
                     log_stderr(f"[DEBUG] Stripped row: {stripped_row}")
+                    # Calculate pocket size from surface atom coordinates
+                    # Use the correct variable for prepared PDB path
+                    pdb_path_for_atoms = pdb_path  # already defined above in main()
+                    surf_atom_ids = [int(i) for i in stripped_row.get('surf_atom_ids', '').split() if i.isdigit()]
+                    atom_coords = []
+                    if surf_atom_ids and os.path.exists(pdb_path_for_atoms):
+                        with open(pdb_path_for_atoms, 'r') as pdbf:
+                            for line in pdbf:
+                                if line.startswith(('ATOM', 'HETATM')):
+                                    atom_serial = int(line[6:11].strip())
+                                    if atom_serial in surf_atom_ids:
+                                        x = float(line[30:38].strip())
+                                        y = float(line[38:46].strip())
+                                        z = float(line[46:54].strip())
+                                        atom_coords.append((x, y, z))
+                    if atom_coords:
+                        min_x = min(c[0] for c in atom_coords)
+                        max_x = max(c[0] for c in atom_coords)
+                        min_y = min(c[1] for c in atom_coords)
+                        max_y = max(c[1] for c in atom_coords)
+                        min_z = min(c[2] for c in atom_coords)
+                        max_z = max(c[2] for c in atom_coords)
+                        size_x = max_x - min_x + 4.0  # add 4 Å buffer
+                        size_y = max_y - min_y + 4.0
+                        size_z = max_z - min_z + 4.0
+                        size = {'x': round(size_x, 2), 'y': round(size_y, 2), 'z': round(size_z, 2)}
+                    else:
+                        size = {'x': 20.0, 'y': 20.0, 'z': 20.0}
                     pockets.append({
                         'id': stripped_row.get('name', ''),
                         'rank': int(stripped_row.get('rank', '0')),
@@ -196,7 +224,7 @@ def run_p2rank(pdb_path, output_dir):
                             'y': float(stripped_row.get('center_y', '0')),
                             'z': float(stripped_row.get('center_z', '0'))
                         },
-                        'size': {'x': 20.0, 'y': 20.0, 'z': 20.0},
+                        'size': size,
                         'residues': stripped_row.get('residue_ids', '').split() if stripped_row.get('residue_ids') else [],
                         'surface_points': int(stripped_row.get('sas_points', '0')) if stripped_row.get('sas_points') else 0,
                     })
