@@ -769,7 +769,7 @@ const LigandWorkflow = () => {
                     <ArrowRight className="h-4 w-4 mr-2" />
                     Move to Docking ({selectedLigandIds.length})
                   </Button>
-                  <Button
+                  {/* <Button
                     variant="outline"
                     size="sm"
                     onClick={() => setIsJobFormOpen(true)}
@@ -777,7 +777,7 @@ const LigandWorkflow = () => {
                   >
                     <Play className="h-4 w-4 mr-2" />
                     Create Docking Job
-                  </Button>
+                  </Button> */}
                   <Button
                     variant="destructive"
                     size="sm"

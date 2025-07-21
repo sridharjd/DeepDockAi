@@ -86,7 +86,7 @@ module.exports = (io) => {
   // Run docking job
   router.post('/run', authenticateToken, async (req, res) => {
     try {
-      const { protein_ids, ligand_ids, docking_settings } = req.body;
+      const { protein_ids, ligand_ids, docking_settings, job_name } = req.body;
       
       if (!protein_ids || !Array.isArray(protein_ids) || protein_ids.length === 0) {
         return res.status(400).json({ error: 'protein_ids array is required' });
@@ -120,7 +120,7 @@ module.exports = (io) => {
 
       // Create a single job for all combinations
       const jobId = uuidv4();
-      const jobName = `Docking ${proteins.length} proteins vs ${ligands.length} ligands`;
+      const finalJobName = job_name || `Docking ${proteins.length} proteins vs ${ligands.length} ligands`;
       const jobDescription = `Docking job for ${proteins.length} proteins and ${ligands.length} ligands`;
 
       // Create the main job record
@@ -131,7 +131,7 @@ module.exports = (io) => {
         ) VALUES (?, ?, ?, 'docking', 'running', 0, ?, ?, NOW(), NOW())`,
         [
           jobId,
-          jobName,
+          finalJobName,
           jobDescription,
           JSON.stringify(docking_settings),
           req.user.id
@@ -183,7 +183,7 @@ module.exports = (io) => {
       // Emit job start event
       io.emit('docking_started', { 
         jobId,
-        jobName,
+        jobName: finalJobName,
         totalCombinations: combinations.length
       });
 
@@ -668,6 +668,67 @@ module.exports = (io) => {
       filestream.pipe(res);
     } catch (error) {
       console.error('Combined PDB error:', error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Delete a job combination
+  router.delete('/combination/:id', authenticateToken, async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      // Check if the combination exists and belongs to a job owned by the user
+      const [rows] = await pool.execute(
+        `SELECT jc.*, j.created_by
+         FROM job_combinations jc
+         JOIN jobs j ON jc.job_id = j.id
+         WHERE jc.id = ? AND j.created_by = ?`,
+        [id, req.user.id]
+      );
+
+      if (rows.length === 0) {
+        return res.status(404).json({ error: 'Combination not found or not authorized' });
+      }
+
+      // Optionally: delete related docking_results and job_results
+      await pool.execute(`DELETE FROM docking_results WHERE id = ?`, [id]);
+      await pool.execute(`DELETE FROM job_results WHERE job_id = ? AND protein_id = ? AND ligand_id = ?`, [
+        rows[0].job_id, rows[0].protein_id, rows[0].ligand_id
+      ]);
+
+      // Delete the combination
+      await pool.execute(`DELETE FROM job_combinations WHERE id = ?`, [id]);
+
+      res.json({ success: true });
+    } catch (error) {
+      console.error('Delete combination error:', error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  // Delete a docking job and all related data
+  router.delete('/:id', authenticateToken, async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      // Check if the job exists and belongs to the user
+      const [jobs] = await pool.execute(
+        'SELECT * FROM jobs WHERE id = ? AND created_by = ? AND job_type = "docking"',
+        [id, req.user.id]
+      );
+      if (jobs.length === 0) {
+        return res.status(404).json({ error: 'Docking job not found' });
+      }
+
+      // Delete all related data
+      await pool.execute('DELETE FROM docking_results WHERE job_id = ?', [id]);
+      await pool.execute('DELETE FROM job_results WHERE job_id = ?', [id]);
+      await pool.execute('DELETE FROM job_combinations WHERE job_id = ?', [id]);
+      await pool.execute('DELETE FROM jobs WHERE id = ?', [id]);
+
+      res.json({ success: true });
+    } catch (error) {
+      console.error('Delete docking job error:', error);
       res.status(500).json({ error: error.message });
     }
   });

@@ -170,6 +170,26 @@ export const useCancelDocking = () => {
   });
 };
 
+export const useDeleteDockingJob = () => {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  return useMutation({
+    mutationFn: (jobId: string) => apiClient.deleteDockingJob(jobId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['docking-results'] });
+      toast({ title: "Job Deleted", description: "The docking job was deleted." });
+    },
+    onError: (error: Error) => {
+      toast({
+        variant: "destructive",
+        title: "Delete Failed",
+        description: error.message || "Failed to delete docking job",
+      });
+    },
+  });
+};
+
 export const useCombinedPDBDownload = () => {
   // Returns a function to fetch the combined PDB for a given combinationId
   return async (combinationId: string) => {

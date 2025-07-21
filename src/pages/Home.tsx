@@ -38,7 +38,7 @@ const Home = () => {
       description: "Execute virtual screening",
       icon: Search,
       route: "/services/docking",
-      status: "pending",
+      status: "ready",
       color: "purple"
     }
   ];
@@ -147,7 +147,7 @@ const Home = () => {
                           >
                             {step.status === 'ready' ? 'Start' : 
                              step.status === 'completed' ? 'View Results' : 
-                             step.status === 'running' ? 'View Progress' : 'Coming Soon'}
+                             step.status === 'running' ? 'View Progress' : 'Docking'}
                             <ArrowRight className="h-4 w-4 ml-2" />
                           </Button>
                         </Link>

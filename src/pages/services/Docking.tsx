@@ -6,17 +6,18 @@ import { Progress } from '@/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Atom, Play, Download, Eye, CheckCircle, AlertCircle, Clock, StopCircle } from 'lucide-react';
-import { useProteins } from '@/hooks/useProteins';
-import { useLigands } from '@/hooks/useLigands';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter, DialogDescription, DialogClose } from '@/components/ui/dialog';
+import { Atom, Play, Download, Eye, CheckCircle, AlertCircle, Clock, StopCircle, XCircle } from 'lucide-react';
+import { useProteins, useUpdateProtein } from '@/hooks/useProteins';
+import { useLigands, useUpdateLigand } from '@/hooks/useLigands';
 import { useDockingResults, useRunDocking, useCancelDocking } from '@/hooks/useDocking';
 import { formatDistanceToNow } from 'date-fns';
-import JobListSidebar from './JobListSidebar';
-import JobSummaryPanel from './JobSummaryPanel';
+
 import CombinationsTable from './CombinationsTable';
 import AnalysisToolbar from './AnalysisToolbar';
 import Viewer3DModal from '@/components/Viewer3DModal';
+import JobSummaryPanel from './JobSummaryPanel';
+import JobListSidebar from './JobListSidebar';
 
 const Docking = () => {
   const [dockingSettings, setDockingSettings] = useState({
@@ -24,30 +25,28 @@ const Docking = () => {
     num_modes: 9
   });
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [jobName, setJobName] = useState('');
 
   const { data: proteins } = useProteins();
   const { data: ligands } = useLigands();
   const { data: dockingResults } = useDockingResults();
   const runDockingMutation = useRunDocking();
   const cancelDockingMutation = useCancelDocking();
+  const updateProteinMutation = useUpdateProtein();
+  const updateLigandMutation = useUpdateLigand();
 
   // Filter ready proteins and ligands
   const readyProteins = proteins?.filter(p => p.preparation_status === 'completed' && p.selected) || [];
   const readyLigands = ligands?.filter(l => l.preparation_status === 'completed' && l.selected) || [];
 
   const handleRunDocking = () => {
-    if (readyProteins.length === 0 || readyLigands.length === 0) {
+    if (readyProteins.length === 0 || readyLigands.length === 0 || !jobName) {
+      // Add a toast or alert here for feedback
       return;
     }
 
     const protein_ids = readyProteins.map(p => p.id);
     const ligand_ids = readyLigands.map(l => l.id);
-
-    // Build a job name: first protein id + total combinations + random alphanumeric
-    const firstProteinId = readyProteins[0]?.id || 'protein';
-    const totalCombinations = readyProteins.length * readyLigands.length;
-    const randomString = Math.random().toString(36).substring(2, 8).toUpperCase();
-    const jobName = `Docking: ${firstProteinId}_${totalCombinations}_${randomString}`;
 
     runDockingMutation.mutate({
       protein_ids,
@@ -55,6 +54,14 @@ const Docking = () => {
       docking_settings: dockingSettings,
       job_name: jobName,
     });
+  };
+  
+  const handleRemoveProtein = (proteinId) => {
+    updateProteinMutation.mutate({ id: proteinId, data: { selected: false } });
+  };
+  
+  const handleRemoveLigand = (ligandId) => {
+    updateLigandMutation.mutate({ id: ligandId, data: { selected: false } });
   };
 
   const getStatusColor = (status: string) => {
@@ -94,7 +101,14 @@ const Docking = () => {
   const [viewerModalOpen, setViewerModalOpen] = useState(false);
   const [viewerCombinationId, setViewerCombinationId] = useState<string | null>(null);
 
-  const selectedJob = dockingResults?.find(j => j.id === selectedJobId) || dockingResults?.[0];
+  const selectedJob = dockingResults?.find(j => j.id === selectedJobId) || (dockingResults?.length ? dockingResults[0] : null);
+
+  const handleJobDeleted = (deletedJobId: string) => {
+    if (selectedJobId === deletedJobId) {
+      const remainingJobs = dockingResults?.filter(j => j.id !== deletedJobId);
+      setSelectedJobId(remainingJobs?.length ? remainingJobs[0].id : null);
+    }
+  };
 
   // Handler for 3D visualization of docked complex
   const handleVisualize3D = (combination: any) => {
@@ -143,16 +157,21 @@ const Docking = () => {
                       <p className="text-gray-500 text-sm">No proteins selected for docking</p>
                     ) : (
                       readyProteins.map(protein => (
-                        <div key={protein.id} className="flex items-center space-x-2">
-                          <CheckCircle className="h-4 w-4 text-green-600" />
-                          <span className="text-sm">
-                            {protein.name}
-                            {protein.pocket_ids && protein.pocket_ids.length > 0 && (
-                              <span className="ml-2 text-xs text-blue-600">
-                                ({protein.pocket_ids.length} pocket{protein.pocket_ids.length > 1 ? 's' : ''} selected)
-                              </span>
-                            )}
-                          </span>
+                        <div key={protein.id} className="flex items-center justify-between space-x-2">
+                          <div className="flex items-center space-x-2">
+                            <CheckCircle className="h-4 w-4 text-green-600" />
+                            <span className="text-sm">
+                              {protein.name}
+                              {protein.pocket_ids && protein.pocket_ids.length > 0 && (
+                                <span className="ml-2 text-xs text-blue-600">
+                                  ({protein.pocket_ids.length} pocket{protein.pocket_ids.length > 1 ? 's' : ''} selected)
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                          <button onClick={() => handleRemoveProtein(protein.id)} className="text-red-500 hover:text-red-700">
+                            <XCircle className="h-4 w-4" />
+                          </button>
                         </div>
                       ))
                     )}
@@ -173,9 +192,14 @@ const Docking = () => {
                       <p className="text-gray-500 text-sm">No ligands selected for docking</p>
                     ) : (
                       readyLigands.map(ligand => (
-                        <div key={ligand.id} className="flex items-center space-x-2">
-                          <CheckCircle className="h-4 w-4 text-green-600" />
-                          <span className="text-sm">{ligand.name}</span>
+                        <div key={ligand.id} className="flex items-center justify-between space-x-2">
+                           <div className="flex items-center space-x-2">
+                            <CheckCircle className="h-4 w-4 text-green-600" />
+                            <span className="text-sm">{ligand.name}</span>
+                          </div>
+                          <button onClick={() => handleRemoveLigand(ligand.id)} className="text-red-500 hover:text-red-700">
+                            <XCircle className="h-4 w-4" />
+                          </button>
                         </div>
                       ))
                     )}
@@ -245,14 +269,44 @@ const Docking = () => {
                       </DialogContent>
                     </Dialog>
                     
-                    <Button 
-                      onClick={handleRunDocking}
-                      disabled={readyProteins.length === 0 || readyLigands.length === 0 || runDockingMutation.isPending}
-                      className="bg-gradient-to-r from-purple-600 to-blue-600"
-                    >
-                      <Play className="h-4 w-4 mr-2" />
-                      {runDockingMutation.isPending ? 'Starting...' : 'Run Docking'}
-                    </Button>
+                    <Dialog>
+                      <DialogTrigger asChild>
+                        <Button 
+                          disabled={readyProteins.length === 0 || readyLigands.length === 0 || runDockingMutation.isPending}
+                          className="bg-gradient-to-r from-purple-600 to-blue-600"
+                        >
+                          <Play className="h-4 w-4 mr-2" />
+                          Run Docking
+                        </Button>
+                      </DialogTrigger>
+                      <DialogContent>
+                        <DialogHeader>
+                          <DialogTitle>Run Docking Job</DialogTitle>
+                          <DialogDescription>
+                            Please provide a name for this docking job.
+                          </DialogDescription>
+                        </DialogHeader>
+                        <div className="space-y-2">
+                          <Label htmlFor="jobName">Job Name</Label>
+                          <Input
+                            id="jobName"
+                            value={jobName}
+                            onChange={(e) => setJobName(e.target.value)}
+                            placeholder="e.g., Target X vs. Top 3 Compounds"
+                          />
+                        </div>
+                        <DialogFooter>
+                          <DialogClose asChild>
+                            <Button
+                              onClick={handleRunDocking}
+                              disabled={!jobName || runDockingMutation.isPending}
+                            >
+                              {runDockingMutation.isPending ? 'Starting...' : 'Start Docking'}
+                            </Button>
+                          </DialogClose>
+                        </DialogFooter>
+                      </DialogContent>
+                    </Dialog>
                   </div>
                 </div>
               </CardContent>
@@ -274,12 +328,13 @@ const Docking = () => {
                     selectedJobId={selectedJobId}
                     onSelectJob={setSelectedJobId}
                     isLoading={!dockingResults}
+                    onJobDeleted={handleJobDeleted}
                   />
                   <main className="flex-1 p-6 bg-slate-50">
                     {selectedJob ? (
                       <>
                         {/* <h2 className="font-bold text-xl mb-1">{selectedJob?.job_name || selectedJob?.name || `Docking ${selectedJob?.protein_count ?? ''} proteins vs ${selectedJob?.ligand_count ?? ''} ligands`}</h2> */}
-                        <JobSummaryPanel job={selectedJob} />
+                        <JobSummaryPanel job={selectedJob} onJobDeleted={handleJobDeleted} />
                         <AnalysisToolbar job={selectedJob} />
                         <CombinationsTable
                           combinations={selectedJob.combinations}

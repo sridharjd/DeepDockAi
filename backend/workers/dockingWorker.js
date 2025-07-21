@@ -192,69 +192,80 @@ async function runDocking(jobId, combinations, docking_settings) {
       fs.mkdirSync(jobTempDir, { recursive: true });
     }
 
-    for (const combination of combinations) {
-      const { 
+    const dockingPromises = combinations.map(async (combination) => {
+      const {
         id: combinationId,
         protein_id, protein_name, protein_pdbqt_path, protein_pockets,
         ligand_id, ligand_name, ligand_pdbqt_path,
         pocket_id
       } = combination;
 
-      parentPort.postMessage({
-        type: 'progress',
-        combinationId,
-        progress: 0,
-        step: 'starting',
-        message: `Starting docking for ${protein_name} and ${ligand_name}`
-      });
+      try {
+        parentPort.postMessage({
+          type: 'progress',
+          combinationId,
+          progress: 0,
+          step: 'starting',
+          message: `Starting docking for ${protein_name} and ${ligand_name}`
+        });
 
-      if (!protein_pdbqt_path || !fs.existsSync(protein_pdbqt_path)) {
-        throw new Error(`Protein PDBQT file not found: ${protein_pdbqt_path}`);
-      }
-      if (!ligand_pdbqt_path || !fs.existsSync(ligand_pdbqt_path)) {
-        throw new Error(`Ligand PDBQT file not found: ${ligand_pdbqt_path}`);
-      }
-
-      let pocket = null;
-      debugLog('Requested pocket_id:', pocket_id);
-      debugLog('Protein pockets:', protein_pockets);
-      if (!pocket_id) {
-        // Fallback: use global grid settings
-        let grid = null;
-        if (combination.protein_grid_settings) {
-          grid = typeof combination.protein_grid_settings === 'string' ? JSON.parse(combination.protein_grid_settings) : combination.protein_grid_settings;
-        } else {
-          // Default grid if not provided
-          grid = {
-            center: { x: 0, y: 0, z: 0 },
-            size: { x: 20, y: 20, z: 20 }
-          };
+        if (!protein_pdbqt_path || !fs.existsSync(protein_pdbqt_path)) {
+          throw new Error(`Protein PDBQT file not found: ${protein_pdbqt_path}`);
         }
-        debugLog('Using global grid settings:', grid);
-        const runTempDir = path.join(jobTempDir, `run_${combinationId}_global`);
+        if (!ligand_pdbqt_path || !fs.existsSync(ligand_pdbqt_path)) {
+          throw new Error(`Ligand PDBQT file not found: ${ligand_pdbqt_path}`);
+        }
+        
+        const runTempDir = path.join(jobTempDir, `run_${combinationId}`);
         fs.mkdirSync(runTempDir, { recursive: true });
+        
+        let pocket = null;
+        if (pocket_id) {
+            const pockets = typeof protein_pockets === 'string' ? JSON.parse(protein_pockets) : protein_pockets;
+            pocket = pockets.find(p => p.id && p.id.trim() === pocket_id.trim());
+            if (!pocket) {
+                throw new Error(
+                `Pocket with ID "${pocket_id}" not found for protein ${protein_name}. Available: ${pockets.map(p => p.id).join(', ')}`
+                );
+            }
+            if (!pocket.center || !pocket.size) {
+                throw new Error(
+                `Pocket "${pocket_id}" for protein ${protein_name} is missing center or size. Pocket: ${JSON.stringify(pocket)}`
+                );
+            }
+        }
+
         const proteinInputPath = path.join(runTempDir, 'protein.pdbqt');
         const ligandInputPath = path.join(runTempDir, 'ligand.pdbqt');
         const logFilePath = path.join(runTempDir, 'docking_log.txt');
-        const outputFilePath = path.join(resultsDir, `docked_${combinationId}_global.pdbqt`);
+        const outputFilePath = path.join(resultsDir, `docked_${combinationId}${pocket_id ? `_pocket${pocket_id}`: '_global'}.pdbqt`);
+        
         fs.copyFileSync(protein_pdbqt_path, proteinInputPath);
         fs.copyFileSync(ligand_pdbqt_path, ligandInputPath);
+
+        const gridSettings = pocket ? pocket : {
+            center: docking_settings.center || { x: 0, y: 0, z: 0 },
+            size: docking_settings.size || { x: 20, y: 20, z: 20 },
+        };
+
         const vinaCommand = [
           'vina',
           '--receptor', proteinInputPath,
           '--ligand', ligandInputPath,
           '--out', outputFilePath,
           '--log', logFilePath,
-          '--center_x', grid.center.x,
-          '--center_y', grid.center.y,
-          '--center_z', grid.center.z,
-          '--size_x', grid.size.x,
-          '--size_y', grid.size.y,
-          '--size_z', grid.size.z,
+          '--center_x', gridSettings.center.x,
+          '--center_y', gridSettings.center.y,
+          '--center_z', gridSettings.center.z,
+          '--size_x', gridSettings.size.x,
+          '--size_y', gridSettings.size.y,
+          '--size_z', gridSettings.size.z,
           '--exhaustiveness', docking_settings.exhaustiveness || 8,
           '--num_modes', docking_settings.num_modes || 9
         ];
-        debugLog('Vina command (global):', vinaCommand.join(' '));
+        
+        debugLog('Vina command:', vinaCommand.join(' '));
+        
         await runVinaAndHandle(
           vinaCommand,
           runTempDir,
@@ -263,67 +274,25 @@ async function runDocking(jobId, combinations, docking_settings) {
           { id: protein_id, name: protein_name, prepared_pdbqt_path: protein_pdbqt_path },
           { id: ligand_id, name: ligand_name },
           combinationId,
-          null
+          pocket_id
         );
+
         fs.rmSync(runTempDir, { recursive: true, force: true });
-        continue;
+      } catch (error) {
+        console.error(`[dockingWorker] Combination ${combinationId} failed:`, error);
+        parentPort.postMessage({
+            type: 'progress', // Use progress type to update combination status
+            combinationId,
+            progress: 100,
+            status: 'failed',
+            step: 'failed',
+            message: `Docking failed for ${protein_name} and ${ligand_name}: ${error.message}`,
+            error_message: error.message
+        });
       }
-      const pockets = typeof protein_pockets === 'string' ? JSON.parse(protein_pockets) : protein_pockets;
-      debugLog('Available pocket IDs:', pockets.map(p => p.id));
-      pocket = pockets.find(p => p.id && p.id.trim() === pocket_id.trim());
-      if (!pocket) {
-        throw new Error(
-          `Pocket with ID "${pocket_id}" not found for protein ${protein_name}. Available: ${pockets.map(p => p.id).join(', ')}`
-        );
-      }
-      if (!pocket.center || !pocket.size) {
-        throw new Error(
-          `Pocket "${pocket_id}" for protein ${protein_name} is missing center or size. Pocket: ${JSON.stringify(pocket)}`
-        );
-      }
-      
-      const runTempDir = path.join(jobTempDir, `run_${combinationId}`);
-      fs.mkdirSync(runTempDir, { recursive: true });
+    });
 
-      const proteinInputPath = path.join(runTempDir, 'protein.pdbqt');
-      const ligandInputPath = path.join(runTempDir, 'ligand.pdbqt');
-      const logFilePath = path.join(runTempDir, 'docking_log.txt');
-      const outputFilePath = path.join(resultsDir, `docked_${combinationId}.pdbqt`);
-
-      fs.copyFileSync(protein_pdbqt_path, proteinInputPath);
-      fs.copyFileSync(ligand_pdbqt_path, ligandInputPath);
-
-      const vinaCommand = [
-        'vina',
-        '--receptor', proteinInputPath,
-        '--ligand', ligandInputPath,
-        '--out', outputFilePath,
-        '--log', logFilePath,
-        '--center_x', pocket.center.x,
-        '--center_y', pocket.center.y,
-        '--center_z', pocket.center.z,
-        '--size_x', pocket.size.x,
-        '--size_y', pocket.size.y,
-        '--size_z', pocket.size.z,
-        '--exhaustiveness', docking_settings.exhaustiveness || 8,
-        '--num_modes', docking_settings.num_modes || 9
-      ];
-
-      debugLog('Vina command:', vinaCommand.join(' '));
-      
-      await runVinaAndHandle(
-        vinaCommand,
-        runTempDir,
-        logFilePath,
-        outputFilePath,
-        { id: protein_id, name: protein_name, prepared_pdbqt_path: protein_pdbqt_path },
-        { id: ligand_id, name: ligand_name },
-        combinationId,
-        pocket_id
-      );
-
-      fs.rmSync(runTempDir, { recursive: true, force: true });
-    }
+    await Promise.all(dockingPromises);
 
     parentPort.postMessage({ status: 'success', message: 'All docking combinations processed.' });
   } catch (error) {
