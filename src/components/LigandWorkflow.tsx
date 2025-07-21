@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,6 +17,7 @@ import Viewer3DModal from './Viewer3DModal';
 import JobCreationForm from './JobCreationForm';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { apiClient } from '@/lib/api';
+import { v4 as uuidv4 } from 'uuid';
 
 type LigandPropertiesResponse = {
   status: string;
@@ -63,6 +64,92 @@ const LigandWorkflow = () => {
   });
   const [confirmDelete, setConfirmDelete] = useState<{ id: string, hasDocking: boolean } | null>(null);
   const [isCheckingDocking, setIsCheckingDocking] = useState(false);
+
+  // Filters and Sort for "All Ligands" table
+  const [allLigandsFilters, setAllLigandsFilters] = useState({ name: '', source: '', status: '' });
+  const [allLigandsSort, setAllLigandsSort] = useState({ column: null, direction: 'asc' });
+
+  // Filters and Sort for "Ready for Docking" table
+  const [readyLigandsFilters, setReadyLigandsFilters] = useState({ name: '', formula: '', mwMin: '', mwMax: '', logpMin: '', logpMax: '', lipinski: '' });
+  const [readyLigandsSort, setReadyLigandsSort] = useState({ column: null, direction: 'asc' });
+
+  // Generic sort button renderer
+  const renderSortButton = (col, sortState, setSortState) => (
+    <button
+      type="button"
+      className="ml-1 text-xs text-gray-500 hover:text-black"
+      onClick={e => {
+        e.stopPropagation();
+        setSortState(prev => {
+          if (prev.column !== col) return { column: col, direction: 'asc' };
+          if (prev.direction === 'asc') return { column: col, direction: 'desc' };
+          if (prev.direction === 'desc') return { column: null, direction: null };
+          return { column: col, direction: 'asc' };
+        });
+      }}
+      title="Sort"
+    >
+      {sortState.column === col ? (sortState.direction === 'asc' ? '▲' : '▼') : '⇅'}
+    </button>
+  );
+
+  const sortedAllLigands = useMemo(() => {
+    let filtered = ligands;
+
+    if (allLigandsFilters.name) {
+      filtered = filtered.filter(l => l.name?.toLowerCase().includes(allLigandsFilters.name.toLowerCase()));
+    }
+    if (allLigandsFilters.source) {
+      filtered = filtered.filter(l => (l.pubchem_id ? `PubChem: ${l.pubchem_id}` : 'SMILES').toLowerCase().includes(allLigandsFilters.source.toLowerCase()));
+    }
+    if (allLigandsFilters.status) {
+      filtered = filtered.filter(l => l.preparation_status === allLigandsFilters.status);
+    }
+    
+    if (!allLigandsSort.column) return filtered;
+
+    return [...filtered].sort((a, b) => {
+      let aValue, bValue;
+      switch(allLigandsSort.column) {
+        case 'name': aValue = a.name; bValue = b.name; break;
+        case 'source': aValue = a.pubchem_id || ''; bValue = b.pubchem_id || ''; break;
+        case 'status': aValue = a.preparation_status; bValue = b.preparation_status; break;
+        default: return 0;
+      }
+      if (aValue < bValue) return allLigandsSort.direction === 'asc' ? -1 : 1;
+      if (aValue > bValue) return allLigandsSort.direction === 'asc' ? 1 : -1;
+      return 0;
+    });
+  }, [ligands, allLigandsFilters, allLigandsSort]);
+
+  const sortedReadyLigands = useMemo(() => {
+    let filtered = ligands.filter(l => l.preparation_status === 'completed');
+
+    if (readyLigandsFilters.name) filtered = filtered.filter(l => l.name?.toLowerCase().includes(readyLigandsFilters.name.toLowerCase()));
+    if (readyLigandsFilters.formula) filtered = filtered.filter(l => l.molecular_formula?.toLowerCase().includes(readyLigandsFilters.formula.toLowerCase()));
+    if (readyLigandsFilters.mwMin) filtered = filtered.filter(l => Number(l.molecular_weight) >= Number(readyLigandsFilters.mwMin));
+    if (readyLigandsFilters.mwMax) filtered = filtered.filter(l => Number(l.molecular_weight) <= Number(readyLigandsFilters.mwMax));
+    if (readyLigandsFilters.logpMin) filtered = filtered.filter(l => Number(l.logp) >= Number(readyLigandsFilters.logpMin));
+    if (readyLigandsFilters.logpMax) filtered = filtered.filter(l => Number(l.logp) <= Number(readyLigandsFilters.logpMax));
+    if (readyLigandsFilters.lipinski) filtered = filtered.filter(l => (l.lipinski_compliant ? 'Pass' : 'Fail') === readyLigandsFilters.lipinski);
+
+    if (!readyLigandsSort.column) return filtered;
+
+    return [...filtered].sort((a, b) => {
+      let aValue, bValue;
+      switch(readyLigandsSort.column) {
+        case 'name': aValue = a.name; bValue = b.name; break;
+        case 'formula': aValue = a.molecular_formula || ''; bValue = b.molecular_formula || ''; break;
+        case 'mw': aValue = Number(a.molecular_weight); bValue = Number(b.molecular_weight); break;
+        case 'logp': aValue = Number(a.logp); bValue = Number(b.logp); break;
+        case 'lipinski': aValue = a.lipinski_compliant; bValue = b.lipinski_compliant; break;
+        default: return 0;
+      }
+      if (aValue < bValue) return readyLigandsSort.direction === 'asc' ? -1 : 1;
+      if (aValue > bValue) return readyLigandsSort.direction === 'asc' ? 1 : -1;
+      return 0;
+    });
+  }, [ligands, readyLigandsFilters, readyLigandsSort]);
 
   const handleCreateLigand = useCallback(async () => {
     try {
@@ -122,6 +209,7 @@ const LigandWorkflow = () => {
           return;
         }
         await createLigandMutation.mutateAsync({
+          id: uuidv4(), // Generate UUID for new ligand
           name: ligandName || 'Custom_SMILES',
           smiles_string: propRes.standardized_smiles,
           molecular_formula: propRes.properties.molecular_formula,
@@ -193,6 +281,7 @@ const LigandWorkflow = () => {
           continue;
         }
         await createLigandMutation.mutateAsync({
+          id: uuidv4(), // Generate UUID for new ligand
           name: row.name || 'CSV_Ligand',
           smiles_string: propRes.standardized_smiles,
           molecular_formula: propRes.properties.molecular_formula,
@@ -530,25 +619,51 @@ const LigandWorkflow = () => {
                     <TableRow>
                       <TableHead>
                         <Checkbox
-                          checked={selectedLigandIds.length === ligands.length && ligands.length > 0}
+                          checked={selectedLigandIds.length === sortedAllLigands.length && sortedAllLigands.length > 0}
                           onCheckedChange={(checked) => {
                             if (checked) {
-                              setSelectedLigandIds(ligands.map(l => l.id));
+                              setSelectedLigandIds(sortedAllLigands.map(l => l.id));
                             } else {
                               setSelectedLigandIds([]);
                             }
                           }}
                         />
                       </TableHead>
-                      <TableHead>Name</TableHead>
-                      <TableHead>Source</TableHead>
-                      <TableHead>Status</TableHead>
+                      <TableHead>Name {renderSortButton('name', allLigandsSort, setAllLigandsSort)}</TableHead>
+                      <TableHead>Source {renderSortButton('source', allLigandsSort, setAllLigandsSort)}</TableHead>
+                      <TableHead>Status {renderSortButton('status', allLigandsSort, setAllLigandsSort)}</TableHead>
                       <TableHead>Properties</TableHead>
                       <TableHead>Actions</TableHead>
                     </TableRow>
+                    <TableRow>
+                        <TableHead></TableHead>
+                        <TableHead>
+                          <Input placeholder="Filter by name..." value={allLigandsFilters.name} onChange={e => setAllLigandsFilters(f => ({...f, name: e.target.value}))} />
+                        </TableHead>
+                        <TableHead>
+                           <Input placeholder="Filter by source..." value={allLigandsFilters.source} onChange={e => setAllLigandsFilters(f => ({...f, source: e.target.value}))} />
+                        </TableHead>
+                        <TableHead>
+                          <Select 
+                            value={allLigandsFilters.status || 'all'} 
+                            onValueChange={val => setAllLigandsFilters(f => ({...f, status: val === 'all' ? '' : val}))}
+                          >
+                            <SelectTrigger><SelectValue placeholder="Filter by status..." /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="all">All</SelectItem>
+                              <SelectItem value="pending">Pending</SelectItem>
+                              <SelectItem value="processing">Processing</SelectItem>
+                              <SelectItem value="completed">Completed</SelectItem>
+                              <SelectItem value="failed">Failed</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </TableHead>
+                        <TableHead></TableHead>
+                        <TableHead></TableHead>
+                      </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {ligands.map((ligand) => (
+                    {sortedAllLigands.map((ligand) => (
                       <TableRow key={ligand.id}>
                         <TableCell>
                           <Checkbox
@@ -801,20 +916,55 @@ const LigandWorkflow = () => {
                     <TableRow>
                       <TableHead className="w-12">
                         <Checkbox
-                          checked={selectedCount === readyLigands.length && readyLigands.length > 0}
+                          checked={selectedCount === sortedReadyLigands.length && sortedReadyLigands.length > 0}
                           onCheckedChange={handleSelectAll}
                         />
                       </TableHead>
-                      <TableHead>Name</TableHead>
-                      <TableHead>Formula</TableHead>
-                      <TableHead>MW</TableHead>
-                      <TableHead>LogP</TableHead>
-                      <TableHead>Lipinski</TableHead>
+                      <TableHead>Name {renderSortButton('name', readyLigandsSort, setReadyLigandsSort)}</TableHead>
+                      <TableHead>Formula {renderSortButton('formula', readyLigandsSort, setReadyLigandsSort)}</TableHead>
+                      <TableHead>MW {renderSortButton('mw', readyLigandsSort, setReadyLigandsSort)}</TableHead>
+                      <TableHead>LogP {renderSortButton('logp', readyLigandsSort, setReadyLigandsSort)}</TableHead>
+                      <TableHead>Lipinski {renderSortButton('lipinski', readyLigandsSort, setReadyLigandsSort)}</TableHead>
                       <TableHead>Actions</TableHead>
                     </TableRow>
+                    <TableRow>
+                        <TableHead></TableHead>
+                        <TableHead>
+                          <Input placeholder="Filter by name..." value={readyLigandsFilters.name} onChange={e => setReadyLigandsFilters(f => ({...f, name: e.target.value}))} />
+                        </TableHead>
+                        <TableHead>
+                           <Input placeholder="Filter by formula..." value={readyLigandsFilters.formula} onChange={e => setReadyLigandsFilters(f => ({...f, formula: e.target.value}))} />
+                        </TableHead>
+                        <TableHead>
+                          <div className="flex gap-1">
+                            <Input type="number" placeholder="Min" value={readyLigandsFilters.mwMin} onChange={e => setReadyLigandsFilters(f => ({...f, mwMin: e.target.value}))} />
+                            <Input type="number" placeholder="Max" value={readyLigandsFilters.mwMax} onChange={e => setReadyLigandsFilters(f => ({...f, mwMax: e.target.value}))} />
+                          </div>
+                        </TableHead>
+                        <TableHead>
+                          <div className="flex gap-1">
+                            <Input type="number" placeholder="Min" value={readyLigandsFilters.logpMin} onChange={e => setReadyLigandsFilters(f => ({...f, logpMin: e.target.value}))} />
+                            <Input type="number" placeholder="Max" value={readyLigandsFilters.logpMax} onChange={e => setReadyLigandsFilters(f => ({...f, logpMax: e.target.value}))} />
+                          </div>
+                        </TableHead>
+                        <TableHead>
+                          <Select 
+                            value={readyLigandsFilters.lipinski || 'all'} 
+                            onValueChange={val => setReadyLigandsFilters(f => ({...f, lipinski: val === 'all' ? '' : val}))}
+                          >
+                            <SelectTrigger><SelectValue placeholder="Filter..." /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="all">All</SelectItem>
+                              <SelectItem value="Pass">Pass</SelectItem>
+                              <SelectItem value="Fail">Fail</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </TableHead>
+                        <TableHead></TableHead>
+                      </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {readyLigands.map((ligand) => (
+                    {sortedReadyLigands.map((ligand) => (
                       <TableRow key={ligand.id}>
                         <TableCell>
                           <Checkbox

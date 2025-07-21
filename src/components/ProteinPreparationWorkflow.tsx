@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,8 @@ import { useToast } from '@/hooks/use-toast';
 import GridSetupModal from '@/components/GridSetupModal';
 import Viewer3DModal from '@/components/Viewer3DModal';
 import PocketDetectionView from './PocketDetectionView';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Checkbox } from '@/components/ui/checkbox';
 
 interface ProteinPreparationWorkflowProps {
   organizationId?: string;
@@ -50,6 +52,11 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
 
   // Add state for selected pockets per protein
   const [selectedPocketsByProtein, setSelectedPocketsByProtein] = useState<Record<string, string[]>>({});
+  const [expandedProteinIds, setExpandedProteinIds] = useState<string[]>([]);
+
+  // Filters and Sort for "Ready for Docking" table
+  const [readyFilters, setReadyFilters] = useState({ name: '', source: '' });
+  const [readySort, setReadySort] = useState({ column: null, direction: 'asc' });
 
   const { data: proteins, isLoading } = useProteins();
   const createProteinMutation = useCreateProtein();
@@ -89,6 +96,73 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
       setPdbIdWarning(null);
     }
   }, [inputMethod, pdbId]);
+
+  const sortedReadyProteins = useMemo(() => {
+    let filtered = proteins?.filter(p => p.preparation_status === 'completed') || [];
+
+    if (readyFilters.name) {
+        filtered = filtered.filter(p => p.name?.toLowerCase().includes(readyFilters.name.toLowerCase()));
+    }
+    if (readyFilters.source) {
+        filtered = filtered.filter(p => (p.pdb_id || 'Custom').toLowerCase().includes(readyFilters.source.toLowerCase()));
+    }
+    
+    if (!readySort.column) return filtered;
+
+    return [...filtered].sort((a, b) => {
+        let aValue, bValue;
+        switch(readySort.column) {
+            case 'name': aValue = a.name; bValue = b.name; break;
+            case 'source': aValue = a.pdb_id || 'Custom'; bValue = b.pdb_id || 'Custom'; break;
+            case 'pockets': aValue = a.pockets?.length || 0; bValue = b.pockets?.length || 0; break;
+            default: return 0;
+        }
+        if (aValue < bValue) return readySort.direction === 'asc' ? -1 : 1;
+        if (aValue > bValue) return readySort.direction === 'asc' ? 1 : -1;
+        return 0;
+    });
+  }, [proteins, readyFilters, readySort]);
+
+  const handleSelectProtein = (proteinId: string) => {
+    const isCurrentlySelected = selectedProteins.includes(proteinId);
+    
+    if (isCurrentlySelected) {
+      // Deselect and collapse
+      setSelectedProteins(prev => prev.filter(id => id !== proteinId));
+      setExpandedProteinIds(prev => prev.filter(id => id !== proteinId));
+    } else {
+      // Select and expand
+      setSelectedProteins(prev => [...prev, proteinId]);
+      setExpandedProteinIds(prev => [...new Set([...prev, proteinId])]); // Use Set to avoid duplicates
+    }
+  };
+
+  const toggleProteinExpansion = (proteinId: string) => {
+    setExpandedProteinIds(prev =>
+      prev.includes(proteinId)
+        ? prev.filter(id => id !== proteinId)
+        : [...prev, proteinId]
+    );
+  };
+
+  const renderSortButton = (col, sortState, setSortState) => (
+    <button
+      type="button"
+      className="ml-1 text-xs text-gray-500 hover:text-black"
+      onClick={e => {
+        e.stopPropagation();
+        setSortState(prev => {
+          if (prev.column !== col) return { column: col, direction: 'asc' };
+          if (prev.direction === 'asc') return { column: col, direction: 'desc' };
+          if (prev.direction === 'desc') return { column: null, direction: null };
+          return { column: col, direction: 'asc' };
+        });
+      }}
+      title="Sort"
+    >
+      {sortState.column === col ? (sortState.direction === 'asc' ? '▲' : '▼') : '⇅'}
+    </button>
+  );
 
   const handleCreateProtein = async () => {
     try {
@@ -368,14 +442,6 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
       
       setSelectedFile(file);
     }
-  };
-
-  const handleSelectProtein = (proteinId: string) => {
-    setSelectedProteins(prev => 
-      prev.includes(proteinId) 
-        ? prev.filter(id => id !== proteinId)
-        : [...prev, proteinId]
-    );
   };
 
   const handleSelectAll = (checked: boolean) => {
@@ -754,113 +820,130 @@ const ProteinPreparationWorkflow: React.FC<ProteinPreparationWorkflowProps> = ({
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <div className="space-y-4">
-                    <div className="flex justify-between items-center">
+                  <div className="flex justify-between items-center mb-4">
                       <div className="flex items-center space-x-2">
-                        <input
-                          type="checkbox"
-                          checked={selectedProteins.length === proteins?.filter(p => p.preparation_status === 'completed').length}
-                          onChange={(e) => handleSelectAll(e.target.checked)}
-                        />
-                        <Label>Select All</Label>
+                          <Checkbox
+                              checked={proteins?.length > 0 && selectedProteins.length === proteins?.filter(p => p.preparation_status === 'completed').length}
+                              onCheckedChange={(checked) => handleSelectAll(checked === true)}
+                          />
+                          <Label>Select All</Label>
                       </div>
                       <div className="flex space-x-2">
-                        <Button 
-                          variant="outline" 
-                          size="sm" 
-                          onClick={async () => {
-                            const selectedReadyProteins = proteins?.filter(p => 
-                              p.preparation_status === 'completed' && 
-                              selectedProteins.includes(p.id)
-                            ) || [];
-                            if (selectedReadyProteins.length > 0) {
-                              for (const protein of selectedReadyProteins) {
-                                const selectedPocketIds = selectedPocketsByProtein[protein.id] || [];
-                                await updateProteinMutation.mutateAsync({
-                                  id: protein.id,
-                                  data: { selected: true, pocket_ids: selectedPocketIds }
-                                });
-                              }
-                              toast({
-                                title: "Success",
-                                description: `${selectedReadyProteins.length} protein(s) moved to docking`,
-                              });
-                            }
-                          }}
-                          disabled={selectedProteins.length === 0}
-                        >
-                          <ArrowRight className="h-4 w-4 mr-2" />
-                          Move to Docking ({selectedProteins.length})
-                        </Button>
-                        {selectedProteins.length > 0 && (
-                          <Button variant="destructive" size="sm" onClick={handleDeleteSelected}>
-                            <Trash2 className="h-4 w-4 mr-2" />
-                            Delete Selected ({selectedProteins.length})
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="space-y-4">
-                      {proteins?.filter(p => p.preparation_status === 'completed').map((protein) => (
-                        <div key={protein.id} className="space-y-4">
-                          <div className="flex items-center justify-between p-3 border rounded">
-                            <div className="flex items-center space-x-3">
-                              <input
-                                type="checkbox"
-                                checked={selectedProteins.includes(protein.id)}
-                                onChange={() => handleSelectProtein(protein.id)}
-                              />
-                              <div>
-                                <h4 className="font-medium">{protein.name}</h4>
-                                <p className="text-sm text-gray-600">
-                                  {protein.pdb_id || 'Custom sequence'} • {getStatusBadge(protein.preparation_status)}
-                                </p>
-                                {protein.pockets && protein.pockets.length > 0 && (
-                                  <p className="text-sm text-blue-600 mt-1">
-                                    {protein.pockets.length} pocket(s) detected
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                            <div className="flex items-center space-x-2">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  setSelectedProtein(protein);
-                                  setViewerModalOpen(true);
-                                }}
-                              >
-                                <Eye className="h-4 w-4" />
-                              </Button>
-                            </div>
-                          </div>
-                          
-                          {protein.pockets && protein.pockets.length > 0 && (
-                            <PocketDetectionView
-                              protein={protein}
-                              onViewPocket={(pocket) => {
-                                setSelectedProtein({
-                                  ...protein,
-                                  selectedPocket: pocket
-                                });
-                                setViewerModalOpen(true);
+                          <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={async () => {
+                                const selectedReadyProteins = proteins?.filter(p =>
+                                  p.preparation_status === 'completed' &&
+                                  selectedProteins.includes(p.id)
+                                ) || [];
+                                if (selectedReadyProteins.length > 0) {
+                                  for (const protein of selectedReadyProteins) {
+                                    const selectedPocketIds = selectedPocketsByProtein[protein.id] || [];
+                                    await updateProteinMutation.mutateAsync({
+                                      id: protein.id,
+                                      data: { selected: true, pocket_ids: selectedPocketIds }
+                                    });
+                                  }
+                                  toast({
+                                    title: "Success",
+                                    description: `${selectedReadyProteins.length} protein(s) moved to docking`,
+                                  });
+                                }
                               }}
-                              selectedPocketIds={selectedPocketsByProtein[protein.id] || []}
-                              onSelectPocket={(pocketId) => handleSelectPocket(protein.id, pocketId)}
-                              onSelectAll={(checked) => handleSelectAllPockets(protein.id, checked)}
-                              pocketSelectionEnabled={selectedProteins.includes(protein.id)}
-                            />
+                              disabled={selectedProteins.length === 0}
+                          >
+                              <ArrowRight className="h-4 w-4 mr-2" />
+                              Move to Docking ({selectedProteins.length})
+                          </Button>
+                          {selectedProteins.length > 0 && (
+                              <Button variant="destructive" size="sm" onClick={handleDeleteSelected}>
+                                  <Trash2 className="h-4 w-4 mr-2" />
+                                  Delete Selected ({selectedProteins.length})
+                              </Button>
                           )}
-                        </div>
-                      ))}
-                      
-                      {proteins?.filter(p => p.preparation_status === 'completed').length === 0 && (
-                        <p className="text-gray-500 text-center py-4">No proteins ready for docking</p>
-                      )}
-                    </div>
+                      </div>
                   </div>
+                  <Table>
+                      <TableHeader>
+                          <TableRow>
+                              <TableHead className="w-12"></TableHead>
+                              <TableHead>Name {renderSortButton('name', readySort, setReadySort)}</TableHead>
+                              <TableHead>Source {renderSortButton('source', readySort, setReadySort)}</TableHead>
+                              <TableHead>Status</TableHead>
+                              <TableHead>Pockets {renderSortButton('pockets', readySort, setReadySort)}</TableHead>
+                              <TableHead>Actions</TableHead>
+                          </TableRow>
+                          <TableRow>
+                              <TableHead></TableHead>
+                              <TableHead>
+                                <Input placeholder="Filter by name..." value={readyFilters.name} onChange={e => setReadyFilters(f => ({...f, name: e.target.value}))} />
+                              </TableHead>
+                              <TableHead>
+                                <Input placeholder="Filter by source..." value={readyFilters.source} onChange={e => setReadyFilters(f => ({...f, source: e.target.value}))} />
+                              </TableHead>
+                              <TableHead></TableHead>
+                              <TableHead></TableHead>
+                              <TableHead></TableHead>
+                          </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                          {sortedReadyProteins.flatMap(protein => {
+                            const rows = [
+                              <TableRow key={protein.id}>
+                                  <TableCell>
+                                      <Checkbox
+                                          checked={selectedProteins.includes(protein.id)}
+                                          onCheckedChange={() => handleSelectProtein(protein.id)}
+                                      />
+                                  </TableCell>
+                                  <TableCell className="font-medium">{protein.name}</TableCell>
+                                  <TableCell>{protein.pdb_id || 'Custom'}</TableCell>
+                                  <TableCell>{getStatusBadge(protein.preparation_status)}</TableCell>
+                                  <TableCell>{protein.pockets?.length || 0}</TableCell>
+                                  <TableCell>
+                                      <div className="flex items-center space-x-2">
+                                          <Button variant="outline" size="sm" onClick={() => { setSelectedProtein(protein); setViewerModalOpen(true); }}>
+                                              <Eye className="h-4 w-4" />
+                                          </Button>
+                                          <Button variant="outline" size="sm" onClick={() => toggleProteinExpansion(protein.id)}>
+                                              <Pocket className="h-4 w-4" />
+                                          </Button>
+                                      </div>
+                                  </TableCell>
+                              </TableRow>
+                            ];
+
+                            if (expandedProteinIds.includes(protein.id) && protein.pockets && protein.pockets.length > 0) {
+                              rows.push(
+                                <TableRow key={`${protein.id}-pockets`}>
+                                    <TableCell colSpan={6}>
+                                        <div className="p-4 bg-gray-50">
+                                            <PocketDetectionView
+                                              protein={protein}
+                                              onViewPocket={(pocket) => {
+                                                setSelectedProtein({ ...protein, selectedPocket: pocket });
+                                                setViewerModalOpen(true);
+                                              }}
+                                              selectedPocketIds={selectedPocketsByProtein[protein.id] || []}
+                                              onSelectPocket={(pocketId) => handleSelectPocket(protein.id, pocketId)}
+                                              onSelectAll={(checked) => handleSelectAllPockets(protein.id, checked)}
+                                              pocketSelectionEnabled={selectedProteins.includes(protein.id)}
+                                            />
+                                        </div>
+                                    </TableCell>
+                                </TableRow>
+                              );
+                            }
+                            
+                            return rows;
+                          })}
+                      </TableBody>
+                  </Table>
+
+                  {sortedReadyProteins.length === 0 && (
+                      <p className="text-gray-500 text-center py-4">No proteins ready for docking</p>
+                  )}
                 </CardContent>
               </Card>
             </TabsContent>

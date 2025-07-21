@@ -118,6 +118,17 @@ module.exports = (io) => {
         return res.status(404).json({ error: 'No prepared ligands found' });
       }
 
+      // Check for duplicate job name for the same user
+      if (job_name) {
+        const [existingJobs] = await pool.execute(
+          'SELECT id FROM jobs WHERE name = ? AND created_by = ?',
+          [job_name, req.user.id]
+        );
+        if (existingJobs.length > 0) {
+          return res.status(409).json({ error: 'A job with this name already exists.' });
+        }
+      }
+
       // Create a single job for all combinations
       const jobId = uuidv4();
       const finalJobName = job_name || `Docking ${proteins.length} proteins vs ${ligands.length} ligands`;

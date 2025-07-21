@@ -26,6 +26,7 @@ const Docking = () => {
   });
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [jobName, setJobName] = useState('');
+  const [jobNameError, setJobNameError] = useState('');
 
   const { data: proteins } = useProteins();
   const { data: ligands } = useLigands();
@@ -39,8 +40,18 @@ const Docking = () => {
   const readyProteins = proteins?.filter(p => p.preparation_status === 'completed' && p.selected) || [];
   const readyLigands = ligands?.filter(l => l.preparation_status === 'completed' && l.selected) || [];
 
+  const handleJobNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const newName = e.target.value;
+    setJobName(newName);
+    if (dockingResults?.some(job => job.name === newName.trim())) {
+      setJobNameError('A job with this name already exists.');
+    } else {
+      setJobNameError('');
+    }
+  };
+
   const handleRunDocking = () => {
-    if (readyProteins.length === 0 || readyLigands.length === 0 || !jobName) {
+    if (readyProteins.length === 0 || readyLigands.length === 0 || !jobName || jobNameError) {
       // Add a toast or alert here for feedback
       return;
     }
@@ -291,15 +302,16 @@ const Docking = () => {
                           <Input
                             id="jobName"
                             value={jobName}
-                            onChange={(e) => setJobName(e.target.value)}
+                            onChange={handleJobNameChange}
                             placeholder="e.g., Target X vs. Top 3 Compounds"
                           />
+                          {jobNameError && <p className="text-sm text-red-500">{jobNameError}</p>}
                         </div>
                         <DialogFooter>
                           <DialogClose asChild>
                             <Button
                               onClick={handleRunDocking}
-                              disabled={!jobName || runDockingMutation.isPending}
+                              disabled={!jobName || !!jobNameError || runDockingMutation.isPending}
                             >
                               {runDockingMutation.isPending ? 'Starting...' : 'Start Docking'}
                             </Button>
