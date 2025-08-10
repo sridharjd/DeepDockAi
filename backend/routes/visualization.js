@@ -1,8 +1,9 @@
 const express = require('express');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const router = express.Router();
 const auth = require('../middleware/auth');
+const fs = require('fs');
 
 function ensureBackendPrefix(p) {
   if (!p.startsWith('backend/')) return 'backend/' + p.replace(/^\\|^\//, '');
@@ -90,12 +91,11 @@ router.post('/docked-complex/:combinationId', auth, async (req, res) => {
         let combinedPath = dockRows[0].output_pdbqt.replace(/\\/g, '/'); // Normalize slashes
         console.log('[DEBUG] Raw output_pdbqt from DB:', combinedPath);
         // Detect if path is absolute (Windows or Unix)
-        const isAbsolute = require('path').isAbsolute(combinedPath) || /^[A-Za-z]:[\\/]/.test(combinedPath);
+        const isAbsolute = path.isAbsolute(combinedPath) || /^[A-Za-z]:[\\/]/.test(combinedPath);
         if (!isAbsolute && !combinedPath.startsWith('backend/') && !combinedPath.startsWith('docking_results/')) {
             combinedPath = 'backend/' + combinedPath.replace(/^\/*/, '');
         }
-        const fs = require('fs');
-        const path = require('path');
+
         const absPath = isAbsolute ? combinedPath : path.join(process.cwd(), combinedPath);
         console.log('[DEBUG] Checking for combined file at:', absPath);
         if (!fs.existsSync(absPath)) {
@@ -127,13 +127,19 @@ router.get('/download/pdb/:combinationId/:pocketId?', auth, async (req, res) => 
         }
         const jobId = combRows[0].job_id;
         const fileName = `combined_complex_${combinationId}${pocketId ? `_${pocketId}` : ''}.pdbqt`;
-        const filePath = require('path').join(__dirname, '../docking_results', jobId, fileName);
-        if (!require('fs').existsSync(filePath)) {
+        const filePath = path.join(__dirname, '../docking_results', jobId, fileName);
+        if (!fs.existsSync(filePath)) {
             return res.status(404).json({ error: 'Combined complex file not found' });
         }
-        // Use Open Babel to convert to PDB
-        const obabelPath = require('path').join(__dirname, '../docking_tools/obabel.exe');
-        const { spawnSync } = require('child_process');
+        
+        // --- MODIFICATION START ---
+        // Use Open Babel to convert to PDB, reading the path from .env
+        const obabelPath = process.env.OBABEL_PATH;
+        if (!obabelPath) {
+          throw new Error('Server configuration error: OBABEL_PATH is not defined in the .env file.');
+        }
+        // --- MODIFICATION END ---
+        
         const result = spawnSync(obabelPath, ['-ipdbqt', filePath, '-opdb', '-xk'], { encoding: 'utf8' });
         if (result.error || result.status !== 0) {
             return res.status(500).json({ error: 'Failed to convert to PDB', details: result.stderr || result.error });
@@ -142,8 +148,9 @@ router.get('/download/pdb/:combinationId/:pocketId?', auth, async (req, res) => 
         res.setHeader('Content-Type', 'chemical/x-pdb');
         res.send(result.stdout);
     } catch (error) {
-        res.status(500).json({ error: 'Internal server error' });
+        console.error('[Download PDB Error]:', error);
+        res.status(500).json({ error: 'Internal server error', details: error.message });
     }
 });
 
-module.exports = router; 
+module.exports = router;

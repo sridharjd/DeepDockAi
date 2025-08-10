@@ -1,3 +1,8 @@
+const { parentPort, workerData } = require('worker_threads');
+const { execSync } = require('child_process');
+const path = require('path');
+const fs = require('fs').promises;
+
 const { ligandSmiles, outputFormat, ligandId, preparationSettings } = workerData;
 
 async function run() {
@@ -12,9 +17,16 @@ async function run() {
     // Write SMILES string to a temporary file
     await fs.writeFile(inputSmilesFile, ligandSmiles);
 
-    // Construct the OpenBabel command using 'conda run'
-    // Assumes 'conda' is in the system's PATH. 'openbabel_env' is the name of your conda environment.
-    let command = `conda run -n openbabel_env obabel ${inputSmilesFile} -O ${outputPdbqtFile}`;
+    // --- MODIFICATION START ---
+    // Get the Open Babel executable path from environment variables
+    const obabelPathenv = process.env.OBABEL_PATH_ENV;
+    if (!obabelPathenv) {
+        throw new Error('Server configuration error: OBABEL_PATH_ENV is not defined in the .env file.');
+    }
+    // --- MODIFICATION END ---
+
+    // Construct the OpenBabel command. Wrap path in quotes to handle spaces.
+    let command = `"${obabelPathenv}" ${inputSmilesFile} -O ${outputPdbqtFile}`;
 
     if (preparationSettings.assign_charges) {
       command += ' --partialcharge gasteiger';
@@ -50,11 +62,14 @@ async function run() {
   } catch (error) {
     console.error('[obabelWorker] Error during ligand processing:', error.message);
     // Clean up the prepared ligand directory on error
-    if (await fs.access(preparedLigandDir, fs.constants.R_OK)) {
+    try {
+        await fs.access(preparedLigandDir);
         await fs.rm(preparedLigandDir, { recursive: true, force: true });
+    } catch (cleanupError) {
+        console.error(`[obabelWorker] Failed to cleanup directory ${preparedLigandDir}:`, cleanupError);
     }
     parentPort.postMessage({ status: 'error', error: error.message });
   }
 }
 
-run(); 
+run();

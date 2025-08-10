@@ -8,9 +8,9 @@ const { Worker } = require('worker_threads');
 const { pool } = require('../config/database'); // Fix database import path
 const fs = require('fs');
 
-module.exports = (io, openBabelPath) => {
+module.exports = (io) => {
   const router = express.Router();
-  
+
   const dbConfig = {
     host: process.env.DB_HOST || 'localhost',
     user: process.env.DB_USER || 'root',
@@ -22,12 +22,12 @@ module.exports = (io, openBabelPath) => {
   // Get all ligands for authenticated user
   router.get('/', authenticateToken, async (req, res) => {
     try {
-      const pool = mysql.createPool(dbConfig);
-      const [rows] = await pool.execute(
+      const dbPool = mysql.createPool(dbConfig);
+      const [rows] = await dbPool.execute(
         'SELECT * FROM ligands WHERE created_by = ? ORDER BY created_at DESC',
         [req.user.id]
       );
-      await pool.end();
+      await dbPool.end();
       res.json(rows);
     } catch (error) {
       console.error('Get ligands error:', error);
@@ -38,7 +38,7 @@ module.exports = (io, openBabelPath) => {
   // Create new ligand (without file columns)
   router.post('/', authenticateToken, async (req, res) => {
     try {
-      const pool = mysql.createPool(dbConfig);
+      const dbPool = mysql.createPool(dbConfig);
       let ligandId = uuidv4();
       let {
         name,
@@ -66,17 +66,17 @@ module.exports = (io, openBabelPath) => {
         const proc = spawnSync(python3Executable, args, { encoding: 'utf-8' });
         if (proc.error) throw proc.error;
         if (proc.status !== 0) {
-          await pool.end();
+          await dbPool.end();
           return res.status(400).json({ error: 'RDKit error', details: proc.stderr || proc.stdout });
         }
         const result = JSON.parse(proc.stdout);
         if (result.status !== 'success') {
-          await pool.end();
+          await dbPool.end();
           return res.status(400).json({ error: 'RDKit error', details: result.error });
         }
         // Block if MW > 500
         if (result.properties && result.properties.molecular_weight > 500) {
-          await pool.end();
+          await dbPool.end();
           return res.status(400).json({ error: 'Molecular weight exceeds 500. Ligand not allowed.' });
         }
         // Use standardized SMILES and properties
@@ -94,14 +94,14 @@ module.exports = (io, openBabelPath) => {
       // Check for existing ligand by pubchem_id and created_by (pending status)
       let existingRows = [];
       if (pubchem_id) {
-        [existingRows] = await pool.execute(
+        [existingRows] = await dbPool.execute(
           'SELECT id FROM ligands WHERE pubchem_id = ? AND created_by = ? AND preparation_status = "pending"',
           [pubchem_id, req.user.id]
         );
       }
       // Fallback: try by id if pubchem_id not present or not found
       if ((!pubchem_id || existingRows.length === 0) && req.body.id) {
-        [existingRows] = await pool.execute(
+        [existingRows] = await dbPool.execute(
           'SELECT id FROM ligands WHERE id = ? AND created_by = ? AND preparation_status = "pending"',
           [req.body.id, req.user.id]
         );
@@ -111,7 +111,7 @@ module.exports = (io, openBabelPath) => {
         // Update the existing row
         ligandId = existingRows[0].id;
         console.log(`[LIGAND DEBUG] Updating existing ligand row: id=${ligandId}, pubchem_id=${pubchem_id}, user=${req.user.id}`);
-        await pool.execute(
+        await dbPool.execute(
           `UPDATE ligands SET
             name = ?, smiles_string = ?, prepared_smiles = ?, molecular_formula = ?,
             molecular_weight = ?, logp = ?, hbd = ?, hba = ?, rotatable_bonds = ?, tpsa = ?,
@@ -123,13 +123,13 @@ module.exports = (io, openBabelPath) => {
             description, preparation_status, JSON.stringify(preparation_settings), false, ligandId
           ]
         );
-        await pool.end();
+        await dbPool.end();
         console.log(`[LIGAND DEBUG] Ligand updated: id=${ligandId}`);
         return res.status(200).json({ id: ligandId, message: 'Ligand updated successfully' });
       } else {
         // Insert as before if not found
         console.log(`[LIGAND DEBUG] Inserting new ligand row: pubchem_id=${pubchem_id}, user=${req.user.id}`);
-        await pool.execute(
+        await dbPool.execute(
           `INSERT INTO ligands (
             id, name, pubchem_id, smiles_string, prepared_smiles, molecular_formula,
             molecular_weight, logp, hbd, hba, rotatable_bonds, tpsa, lipinski_compliant,
@@ -141,7 +141,7 @@ module.exports = (io, openBabelPath) => {
             description, preparation_status, JSON.stringify(preparation_settings), false, req.user.id
           ]
         );
-        await pool.end();
+        await dbPool.end();
         console.log(`[LIGAND DEBUG] Ligand inserted: id=${ligandId}`);
         return res.status(201).json({ id: ligandId, message: 'Ligand created successfully' });
       }
@@ -154,19 +154,19 @@ module.exports = (io, openBabelPath) => {
   // Update ligand (without file columns)
   router.put('/:id', authenticateToken, async (req, res) => {
     try {
-      const pool = mysql.createPool(dbConfig);
+      const dbPool = mysql.createPool(dbConfig);
       const { id } = req.params;
-      
+
       const updateFields = [];
       const updateValues = [];
-      
+
       // Only include defined values to avoid undefined binding
       const allowedFields = [
         'name', 'pubchem_id', 'smiles_string', 'prepared_smiles', 'molecular_formula',
-        'molecular_weight', 'logp', 'hbd', 'hba', 'rotatable_bonds', 'tpsa', 
+        'molecular_weight', 'logp', 'hbd', 'hba', 'rotatable_bonds', 'tpsa',
         'lipinski_compliant', 'description', 'preparation_status', 'preparation_settings', 'selected'
       ];
-      
+
       allowedFields.forEach(field => {
         if (req.body[field] !== undefined) {
           updateFields.push(`${field} = ?`);
@@ -179,20 +179,20 @@ module.exports = (io, openBabelPath) => {
       });
 
       if (updateFields.length === 0) {
-        await pool.end();
+        await dbPool.end();
         return res.status(400).json({ error: 'No valid fields to update' });
       }
 
       updateFields.push('updated_at = NOW()');
       updateValues.push(id, req.user.id);
 
-      const [result] = await pool.execute(
+      const [result] = await dbPool.execute(
         `UPDATE ligands SET ${updateFields.join(', ')} WHERE id = ? AND created_by = ?`,
         updateValues
       );
 
-      await pool.end();
-      
+      await dbPool.end();
+
       if (result.affectedRows === 0) {
         return res.status(404).json({ error: 'Ligand not found' });
       }
@@ -207,22 +207,22 @@ module.exports = (io, openBabelPath) => {
   // Delete ligand
   router.delete('/:id', authenticateToken, async (req, res) => {
     try {
-      const pool = mysql.createPool(dbConfig);
+      const dbPool = mysql.createPool(dbConfig);
       const { id } = req.params;
       const cascade = req.query.cascade === 'true';
 
       if (cascade) {
         // Delete docking results first
-        await pool.execute('DELETE FROM docking_results WHERE ligand_id = ?', [id]);
+        await dbPool.execute('DELETE FROM docking_results WHERE ligand_id = ?', [id]);
       }
 
-      const [result] = await pool.execute(
+      const [result] = await dbPool.execute(
         'DELETE FROM ligands WHERE id = ? AND created_by = ?',
         [id, req.user.id]
       );
 
-      await pool.end();
-      
+      await dbPool.end();
+
       if (result.affectedRows === 0) {
         return res.status(404).json({ error: 'Ligand not found' });
       }
@@ -241,7 +241,7 @@ module.exports = (io, openBabelPath) => {
   router.post('/fetch-pubchem', authenticateToken, async (req, res) => {
     try {
       const { cid, name } = req.body;
-      
+
       if (!cid) {
         return res.status(400).json({ error: 'PubChem CID is required' });
       }
@@ -262,30 +262,30 @@ module.exports = (io, openBabelPath) => {
       const smiles = smilesData.PropertyTable.Properties[0].SMILES;
 
       // Save to database with pending status
-      const pool = mysql.createPool(dbConfig);
+      const dbPool = mysql.createPool(dbConfig);
       const ligandId = uuidv4();
       console.log(`[LIGAND DEBUG] Inserting new ligand from PubChem: id=${ligandId}, pubchem_id=${cid}, user=${req.user.id}, smiles=${smiles}`);
-      await pool.execute(
+      await dbPool.execute(
         `INSERT INTO ligands (
-          id, name, pubchem_id, smiles_string, preparation_status, 
+          id, name, pubchem_id, smiles_string, preparation_status,
           preparation_settings, selected, created_by, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
         [
-          ligandId, 
-          name || `PubChem_${cid}`, 
-          cid.toString(), 
-          smiles, 
+          ligandId,
+          name || `PubChem_${cid}`,
+          cid.toString(),
+          smiles,
           'pending',
-          JSON.stringify({}), 
-          false, 
+          JSON.stringify({}),
+          false,
           req.user.id
         ]
       );
 
-      await pool.end();
+      await dbPool.end();
       console.log(`[LIGAND DEBUG] PubChem ligand inserted: id=${ligandId}`);
-      res.status(201).json({ 
-        id: ligandId, 
+      res.status(201).json({
+        id: ligandId,
         name: name || `PubChem_${cid}`,
         pubchem_id: cid.toString(),
         smiles_string: smiles,
@@ -299,24 +299,24 @@ module.exports = (io, openBabelPath) => {
 
   // Debug route to check database state
   router.get('/debug/state', authenticateToken, async (req, res) => {
-    let pool;
+    let dbPool;
     try {
-      pool = mysql.createPool(dbConfig);
-      
+      dbPool = mysql.createPool(dbConfig);
+
       // Get all ligands
-      const [allLigands] = await pool.execute('SELECT * FROM ligands');
-      
+      const [allLigands] = await dbPool.execute('SELECT * FROM ligands');
+
       // Get user's ligands
-      const [userLigands] = await pool.execute(
+      const [userLigands] = await dbPool.execute(
         'SELECT * FROM ligands WHERE created_by = ?',
         [req.user.id]
       );
-      
+
       // Get database info
-      const [dbInfo] = await pool.execute('SELECT DATABASE() as db_name');
-      
-      await pool.end();
-      
+      const [dbInfo] = await dbPool.execute('SELECT DATABASE() as db_name');
+
+      await dbPool.end();
+
       res.json({
         database: dbInfo[0].db_name,
         total_ligands: allLigands.length,
@@ -327,10 +327,10 @@ module.exports = (io, openBabelPath) => {
       });
     } catch (error) {
       console.error('Debug state error:', error);
-      if (pool) {
-        await pool.end();
+      if (dbPool) {
+        await dbPool.end();
       }
-      res.status(500).json({ 
+      res.status(500).json({
         error: 'Failed to get debug state',
         details: error.message
       });
@@ -341,7 +341,7 @@ module.exports = (io, openBabelPath) => {
   router.post('/process', authenticateToken, async (req, res) => {
     console.log('[Ligand Processing] Starting ligand processing request');
     console.log('[Ligand Processing] Request body:', JSON.stringify(req.body, null, 2));
-    
+
     const { ligand_ids, preparation_settings } = req.body;
 
     if (!ligand_ids || !Array.isArray(ligand_ids) || ligand_ids.length === 0) {
@@ -377,7 +377,10 @@ module.exports = (io, openBabelPath) => {
           // Call the Python ligand processor (Python2) for the full pipeline
           const python2Executable = 'python';
           const ligandProcessorScript = path.join(__dirname, '../python/ligand_processor.py');
-          const obabelPath = 'C:\\Program Files (x86)\\MGLTools-1.5.7\\OpenBabel-2.3.2\\obabel.exe';
+          const obabelPath = process.env.OBABEL_PATH;
+          if (!obabelPath) {
+            throw new Error('Server configuration error: OBABEL_PATH is not defined in the .env file.');
+          }
           const preparedLigandDir = path.resolve(__dirname, '..', 'prepared_ligand');
           if (!fs.existsSync(preparedLigandDir)) fs.mkdirSync(preparedLigandDir, { recursive: true });
           const pdbOutputFile = path.join(preparedLigandDir, `${ligand.id}_prepared.pdb`);
@@ -424,89 +427,89 @@ module.exports = (io, openBabelPath) => {
           }
           // Merge results and update DB
           if (processorResult.status === 'success') {
-              // --- RDKit property calculation step ---
-              const python3Executable = 'python'; // or 'python3' if needed
-              const ligandRdkitScript = path.join(__dirname, '../python/ligand_rdkit_processor.py');
-              const sdfOutputFile = path.join(preparedLigandDir, `${ligand.id}_prepared.sdf`);
-              const rdkitPdbOutputFile = path.join(preparedLigandDir, `${ligand.id}_rdkit.pdb`);
-              const rdkitArgs = [
-                ligandRdkitScript,
-                '--smiles', ligand.smiles_string,
-                '--ligand-name', ligand.id,
-                '--sdf-file', sdfOutputFile,
-                '--pdb-file', rdkitPdbOutputFile
-              ];
-              let rdkitResult = {};
-              try {
-                const proc = spawn(python3Executable, rdkitArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
-                let stdout = '';
-                let stderr = '';
-                proc.stdout.on('data', (data) => { stdout += data.toString(); });
-                proc.stderr.on('data', (data) => { stderr += data.toString(); });
-                await new Promise((resolve, reject) => {
-                  proc.on('close', (code) => {
-                    if (code !== 0) {
-                      reject(new Error('RDKit processor failed: ' + stderr));
-                    } else {
-                      try {
-                        rdkitResult = JSON.parse(stdout);
-                        resolve();
-                      } catch (e) {
-                        reject(new Error('Failed to parse RDKit processor output: ' + stdout));
-                      }
+            // --- RDKit property calculation step ---
+            const python3Executable = 'python'; // or 'python3' if needed
+            const ligandRdkitScript = path.join(__dirname, '../python/ligand_rdkit_processor.py');
+            const sdfOutputFile = path.join(preparedLigandDir, `${ligand.id}_prepared.sdf`);
+            const rdkitPdbOutputFile = path.join(preparedLigandDir, `${ligand.id}_rdkit.pdb`);
+            const rdkitArgs = [
+              ligandRdkitScript,
+              '--smiles', ligand.smiles_string,
+              '--ligand-name', ligand.id,
+              '--sdf-file', sdfOutputFile,
+              '--pdb-file', rdkitPdbOutputFile
+            ];
+            let rdkitResult = {};
+            try {
+              const proc = spawn(python3Executable, rdkitArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+              let stdout = '';
+              let stderr = '';
+              proc.stdout.on('data', (data) => { stdout += data.toString(); });
+              proc.stderr.on('data', (data) => { stderr += data.toString(); });
+              await new Promise((resolve, reject) => {
+                proc.on('close', (code) => {
+                  if (code !== 0) {
+                    reject(new Error('RDKit processor failed: ' + stderr));
+                  } else {
+                    try {
+                      rdkitResult = JSON.parse(stdout);
+                      resolve();
+                    } catch (e) {
+                      reject(new Error('Failed to parse RDKit processor output: ' + stdout));
                     }
-                  });
-                  proc.on('error', reject);
+                  }
                 });
-                if (rdkitResult.status === 'success' && rdkitResult.properties) {
-                  await connection.query(
-                    'UPDATE ligands SET molecular_formula=?, molecular_weight=?, logp=?, hbd=?, hba=?, rotatable_bonds=?, tpsa=?, lipinski_compliant=?, updated_at=NOW() WHERE id=?',
-                    [
-                      rdkitResult.properties.molecular_formula,
-                      rdkitResult.properties.molecular_weight,
-                      rdkitResult.properties.logP,
-                      rdkitResult.properties.hbd,
-                      rdkitResult.properties.hba,
-                      rdkitResult.properties.rotatable_bonds,
-                      rdkitResult.properties.tpsa,
-                      rdkitResult.properties.lipinski_compliant,
-                      ligand.id
-                    ]
-                  );
-                } else {
-                  console.error('RDKit property calculation failed or returned no properties:', rdkitResult);
-                }
-              } catch (err) {
-                console.error('RDKit property calculation error:', err);
-                // Optionally: mark as failed or just log
+                proc.on('error', reject);
+              });
+              if (rdkitResult.status === 'success' && rdkitResult.properties) {
+                await connection.query(
+                  'UPDATE ligands SET molecular_formula=?, molecular_weight=?, logp=?, hbd=?, hba=?, rotatable_bonds=?, tpsa=?, lipinski_compliant=?, updated_at=NOW() WHERE id=?',
+                  [
+                    rdkitResult.properties.molecular_formula,
+                    rdkitResult.properties.molecular_weight,
+                    rdkitResult.properties.logP,
+                    rdkitResult.properties.hbd,
+                    rdkitResult.properties.hba,
+                    rdkitResult.properties.rotatable_bonds,
+                    rdkitResult.properties.tpsa,
+                    rdkitResult.properties.lipinski_compliant,
+                    ligand.id
+                  ]
+                );
+              } else {
+                console.error('RDKit property calculation failed or returned no properties:', rdkitResult);
               }
-              // --- End RDKit property calculation step ---
-              await connection.query(
+            } catch (err) {
+              console.error('RDKit property calculation error:', err);
+              // Optionally: mark as failed or just log
+            }
+            // --- End RDKit property calculation step ---
+            await connection.query(
               'UPDATE ligands SET preparation_status = ?, prepared_smiles = ?, prepared_pdb_path = ?, prepared_pdbqt_path = ?, updated_at = NOW() WHERE id = ?',
-                [
-                  'completed',
+              [
+                'completed',
                 ligand.smiles_string,
                 processorResult.output_pdb || null,
                 processorResult.output_pdbqt || null,
-                  ligand.id
-                ]
-              );
-              // --- Delete SDF and RDKit PDB files ---
-              try {
-                if (fs.existsSync(sdfOutputFile)) fs.unlinkSync(sdfOutputFile);
-                if (fs.existsSync(rdkitPdbOutputFile)) fs.unlinkSync(rdkitPdbOutputFile);
-              } catch (delErr) {
-                console.error('Error deleting temporary SDF or RDKit PDB file:', delErr);
-              }
-              // --- End delete step ---
-              summary.successful++;
-              io.emit('ligand_processed', { 
-                ligandId: ligand.id, 
-                status: 'completed', 
+                ligand.id
+              ]
+            );
+            // --- Delete SDF and RDKit PDB files ---
+            try {
+              if (fs.existsSync(sdfOutputFile)) fs.unlinkSync(sdfOutputFile);
+              if (fs.existsSync(rdkitPdbOutputFile)) fs.unlinkSync(rdkitPdbOutputFile);
+            } catch (delErr) {
+              console.error('Error deleting temporary SDF or RDKit PDB file:', delErr);
+            }
+            // --- End delete step ---
+            summary.successful++;
+            io.emit('ligand_processed', {
+              ligandId: ligand.id,
+              status: 'completed',
               prepared_pdb_path: processorResult.output_pdb || null,
               prepared_pdbqt_path: processorResult.output_pdbqt || null
-              });
-            } else {
+            });
+          } else {
             await connection.query(
               'UPDATE ligands SET preparation_status = ?, updated_at = NOW() WHERE id = ?',
               ['failed', ligand.id]
@@ -516,8 +519,8 @@ module.exports = (io, openBabelPath) => {
               ligandId: ligand.id,
               status: 'failed',
               error: (processorResult.error || 'Unknown error')
-          });
-            }
+            });
+          }
         } catch (error) {
           console.error(`Error processing ligand ${ligand.id}:`, error);
           summary.failed++;

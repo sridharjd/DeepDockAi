@@ -28,6 +28,12 @@ coverage/
 # Uploads
 uploads/
 temp/
+docking_results/
+docking_temp/
+prepared_ligand/
+prepared_protein
+
+
 
 # OS generated files
 .DS_Store
@@ -37,3 +43,4 @@ temp/
 .Trashes
 ehthumbs.db
 Thumbs.db
+

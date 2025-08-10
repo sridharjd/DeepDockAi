@@ -8,9 +8,23 @@ console.log('[DEBUG] PythonProteinWorker started with data:', {
   preparationSettings: workerData.preparation_settings
 });
 
-// Use Python from virtual environment
-const pythonExecutable = path.join(__dirname, '../python/venv310/Scripts/python.exe');
+// --- MODIFICATION START ---
+// Get the Python executable path from the .env file
+const pythonExecutable = process.env.PYTHON_EXE_310;
+
+// Validate that the environment variable is set
+if (!pythonExecutable) {
+    // Post an error message back to the main thread and exit.
+    parentPort.postMessage({
+        status: 'error',
+        error: 'Server configuration error: PYTHON_EXECUTABLE_PATH is not defined in the .env file.'
+    });
+    // Exit the worker thread immediately if the path is not configured.
+    return; 
+}
 console.log('[DEBUG] Using Python executable:', pythonExecutable);
+// --- MODIFICATION END ---
+
 
 // Run the protein processor
 const pythonScript = path.join(__dirname, '../python/protein_processor.py');
@@ -66,4 +80,4 @@ pythonProcess.on('error', (error) => {
 });
 
 pythonProcess.stdin.write(JSON.stringify(inputData));
-pythonProcess.stdin.end(); 
+pythonProcess.stdin.end();

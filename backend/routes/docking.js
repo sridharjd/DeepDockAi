@@ -207,120 +207,147 @@ module.exports = (io) => {
         }
       });
 
-      worker.on('message', async (message) => {
-        console.log(`Worker message for job ${jobId}:`, message);
-        
-        if (message.type === 'progress') {
-          try {
-            // Update combination progress
-            if (message.combinationId) {
-              const newStatus = (message.step === 'completed' && message.progress === 100) ? 'completed' : 'running';
-              console.log(`[Docking Route] Updating combination ${message.combinationId} progress: ${message.progress || 0}, status: ${newStatus}`);
-              await pool.execute(
-                `UPDATE job_combinations 
-                 SET progress = ?,
-                     status = ?,
-                     updated_at = NOW()
-                 WHERE id = ?`,
-                [message.progress || 0, newStatus, message.combinationId]
-              );
+      // Fix for the progress message handler in docking.js
+// Replace the problematic section around line 240
 
-              // If docking completed, update docking_results table with best affinity and output file path
-              if (newStatus === 'completed' && message.binding_affinity !== undefined && message.poses && message.poses.length > 0) {
-                const bestPose = message.poses[0];
-                // Upsert docking_results row for this combination
-                let outputPdbPath = message.output_pdbqt || bestPose.pose_file_path;
-                if (outputPdbPath.endsWith('.pdbqt')) {
-                  outputPdbPath = outputPdbPath.replace(/\.pdbqt$/, '.pdb');
-                }
-                await pool.execute(
-                  `INSERT INTO docking_results (id, job_id, protein_id, ligand_id, pocket_id, status, progress, binding_affinity, output_pdbqt, pose_data, docking_settings, created_by, completed_at, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, 'completed', 100, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())
-                   ON DUPLICATE KEY UPDATE 
-                     status = 'completed',
-                     progress = 100,
-                     binding_affinity = VALUES(binding_affinity),
-                     output_pdbqt = VALUES(output_pdbqt),
-                     pose_data = VALUES(pose_data),
-                     docking_settings = VALUES(docking_settings),
-                     completed_at = NOW(),
-                     updated_at = NOW()`,
-                  [
-                    message.combinationId,
-                    jobId,
-                    bestPose.protein_id,
-                    bestPose.ligand_id,
-                    bestPose.pocket_id || null,
-                    bestPose.binding_affinity,
-                    outputPdbPath,
-                    JSON.stringify(message.poses),
-                    JSON.stringify({}), // Optionally store docking_settings
-                    req.user.id
-                  ]
-                );
-              }
+worker.on('message', async (message) => {
+  console.log(`Worker message for job ${jobId}:`, message);
+  
+  if (message.type === 'progress') {
+    try {
+      // Update combination progress
+      if (message.combinationId) {
+        const newStatus = (message.step === 'completed' && message.progress === 100) ? 'completed' : 'running';
+        console.log(`[Docking Route] Updating combination ${message.combinationId} progress: ${message.progress || 0}, status: ${newStatus}`);
+        await pool.execute(
+          `UPDATE job_combinations 
+           SET progress = ?,
+               status = ?,
+               updated_at = NOW()
+           WHERE id = ?`,
+          [message.progress || 0, newStatus, message.combinationId]
+        );
+
+        // If docking completed, update docking_results table with best affinity and output file path
+        if (newStatus === 'completed' && message.binding_affinity !== undefined && message.poses && message.poses.length > 0) {
+          const bestPose = message.poses[0];
+          
+          // Get the actual protein_id and ligand_id from the combination record if poses are missing them
+          const [combInfo] = await pool.execute(
+            `SELECT protein_id, ligand_id FROM job_combinations WHERE id = ?`,
+            [message.combinationId]
+          );
+          
+          if (combInfo.length > 0) {
+            const actualProteinId = bestPose.protein_id || combInfo[0].protein_id;
+            const actualLigandId = bestPose.ligand_id || combInfo[0].ligand_id;
+            
+            let outputPdbPath = message.output_pdbqt || bestPose.pose_file_path;
+            if (outputPdbPath && outputPdbPath.endsWith('.pdbqt')) {
+              outputPdbPath = outputPdbPath.replace(/\.pdbqt$/, '.pdb');
             }
-
-            // Check if all combinations are completed
-            const [combinations] = await pool.execute(
-              `SELECT COUNT(*) as total,
-                      SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed
-               FROM job_combinations 
-               WHERE job_id = ?`,
-              [jobId]
-            );
-            const totalCombinations = Number(combinations[0].total);
-            const completedCombinations = Number(combinations[0].completed);
-
-            if (totalCombinations === completedCombinations) {
-              // Update main job status
-              await pool.execute(
-                `UPDATE jobs 
-                 SET status = 'completed',
-                     progress = 100,
-                     completed_at = NOW(),
-                     updated_at = NOW()
-                 WHERE id = ?`,
-                [jobId]
-              );
-              console.log(`[Docking Route] All combinations completed for job ${jobId}. Setting main job status to 'completed'.`);
-              // Emit completion event
-              io.emit('docking_completed', { jobId });
+            
+            function sanitize(val) {
+              return val === undefined ? null : val;
             }
-
-            // Calculate overall job progress
-            const [progressCombinations] = await pool.execute(
-              `SELECT AVG(progress) as avg_progress 
-               FROM job_combinations 
-               WHERE job_id = ?`,
-              [jobId]
-            );
-
-            const overallProgress = Math.round(progressCombinations[0].avg_progress || 0);
-
-            // Update main job progress
+            
             await pool.execute(
-              `UPDATE jobs 
-               SET progress = ?,
-                   status = CASE WHEN status = 'completed' THEN 'completed' ELSE 'running' END,
-                   updated_at = NOW()
-               WHERE id = ?`,
-              [overallProgress, jobId]
+              `INSERT INTO docking_results (
+                 id, job_id, protein_id, ligand_id, pocket_id, status, progress,
+                 binding_affinity, output_pdbqt, pose_data, docking_settings,
+                 created_by, completed_at, created_at, updated_at
+               )
+               VALUES (?, ?, ?, ?, ?, 'completed', 100, ?, ?, ?, ?, ?, NOW(), NOW(), NOW())
+               ON DUPLICATE KEY UPDATE 
+                 status = 'completed',
+                 progress = 100,
+                 binding_affinity = VALUES(binding_affinity),
+                 output_pdbqt = VALUES(output_pdbqt),
+                 pose_data = VALUES(pose_data),
+                 docking_settings = VALUES(docking_settings),
+                 completed_at = NOW(),
+                 updated_at = NOW()`,
+            
+              [
+                sanitize(message.combinationId),
+                sanitize(jobId),
+                sanitize(actualProteinId), // Use the actual protein_id
+                sanitize(actualLigandId),  // Use the actual ligand_id
+                sanitize(message.pocket_id),
+                sanitize(message.binding_affinity),
+                sanitize(outputPdbPath),
+                sanitize(JSON.stringify(message.poses)),
+                sanitize(JSON.stringify({})), // or actual docking_settings
+                sanitize(req.user.id)
+              ]
             );
-
-            // Emit progress event
-            io.emit('docking_progress', {
-              jobId,
-              progress: overallProgress,
-              step: message.step || 'unknown',
-              message: message.message || 'Processing...',
-              combinationId: message.combinationId,
-              combinationProgress: message.progress
-            });
-          } catch (error) {
-            console.error(`Failed to update progress for job ${jobId}:`, error);
+          } else {
+            console.error(`[Docking Route] Could not find combination info for ${message.combinationId}`);
           }
-        } else if (message.status === 'success') {
+        }
+      }
+
+      // Check if all combinations are completed
+      const [combinations] = await pool.execute(
+        `SELECT COUNT(*) as total,
+                SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed
+         FROM job_combinations 
+         WHERE job_id = ?`,
+        [jobId]
+      );
+      const totalCombinations = Number(combinations[0].total);
+      const completedCombinations = Number(combinations[0].completed);
+
+      if (totalCombinations === completedCombinations) {
+        // Update main job status
+        await pool.execute(
+          `UPDATE jobs 
+           SET status = 'completed',
+               progress = 100,
+               completed_at = NOW(),
+               updated_at = NOW()
+           WHERE id = ?`,
+          [jobId]
+        );
+        console.log(`[Docking Route] All combinations completed for job ${jobId}. Setting main job status to 'completed'.`);
+        // Emit completion event
+        io.emit('docking_completed', { jobId });
+      }
+
+      // Calculate overall job progress
+      const [progressCombinations] = await pool.execute(
+        `SELECT AVG(progress) as avg_progress 
+         FROM job_combinations 
+         WHERE job_id = ?`,
+        [jobId]
+      );
+
+      const overallProgress = Math.round(progressCombinations[0].avg_progress || 0);
+
+      // Update main job progress
+      await pool.execute(
+        `UPDATE jobs 
+         SET progress = ?,
+             status = CASE WHEN status = 'completed' THEN 'completed' ELSE 'running' END,
+             updated_at = NOW()
+         WHERE id = ?`,
+        [overallProgress, jobId]
+      );
+
+      // Emit progress event
+      io.emit('docking_progress', {
+        jobId,
+        progress: overallProgress,
+        step: message.step || 'unknown',
+        message: message.message || 'Processing...',
+        combinationId: message.combinationId,
+        combinationProgress: message.progress
+      });
+    } catch (error) {
+      console.error(`Failed to update progress for job ${jobId}:`, error);
+    }
+  }
+   else if (message.status === 'success') {
           try {
             // Update combination status
             if (message.combinationId) {

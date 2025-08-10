@@ -5,8 +5,6 @@ const fs = require('fs');
 
 const { ligand } = workerData;
 
-// console.log('[obabelWorker] Received openBabelPath:', openBabelPath);
-
 async function runPythonProcess(pythonExecutable, scriptPath, args) {
   return new Promise((resolve, reject) => {
     const proc = spawn(pythonExecutable, [scriptPath, ...args], {
@@ -42,25 +40,34 @@ async function run() {
     fs.mkdirSync(outDir, { recursive: true });
     const outputPdb = path.join(outDir, `${ligandId}_prepared.pdb`);
     const outputPdbqt = path.join(outDir, `${ligandId}_prepared.pdbqt`);
-    const obabelPath = 'C:\\Program Files (x86)\\MGLTools-1.5.7\\OpenBabel-2.3.2\\obabel.exe';
-    const mgltoolsPython = 'C:\\Program Files (x86)\\MGLTools-1.5.7\\python.exe';
-    const prepareLigand4Script = 'C:\\Program Files (x86)\\MGLTools-1.5.7\\Lib\\site-packages\\AutoDockTools\\Utilities24\\prepare_ligand4.py';
+    
+    // --- MODIFICATION START ---
+    // Get paths from environment variables
+    const obabelPath = process.env.OBABEL_PATH;
+    const mgltoolsPython = process.env.MGLTOOLS_PYTHON_PATH;
+    const prepareLigand4Script = process.env.PREPARE_LIGAND4_SCRIPT_PATH;
+
+    // Validate that the environment variables are set
+    if (!obabelPath || !mgltoolsPython || !prepareLigand4Script) {
+        throw new Error('Server configuration error: One or more required paths (OBABEL_PATH, MGLTOOLS_PYTHON_PATH, PREPARE_LIGAND4_SCRIPT_PATH) are not defined in the .env file.');
+    }
+    // --- MODIFICATION END ---
 
     if (ligand.smiles_string) {
       // Full pipeline: SMILES → PDB → PDBQT
-    const args = [
+      const args = [
         '--smiles', ligand.smiles_string,
-      '--ligand-name', ligandId,
+        '--ligand-name', ligandId,
         '--output-pdb', outputPdb,
         '--output-pdbqt', outputPdbqt,
-      '--obabel-path', obabelPath
-    ];
+        '--obabel-path', obabelPath
+      ];
       console.log('[pythonLigandWorker] Running full pipeline (SMILES → PDB → PDBQT)');
       const stdout = await runPythonProcess(pythonExecutable, ligandProcessorScript, args);
-    const result = JSON.parse(stdout.trim());
-    if (result.status !== 'success') throw new Error(result.error || 'Ligand preparation failed');
-    parentPort.postMessage({
-      status: 'success',
+      const result = JSON.parse(stdout.trim());
+      if (result.status !== 'success') throw new Error(result.error || 'Ligand preparation failed');
+      parentPort.postMessage({
+        status: 'success',
         pdb_file: result.output_pdb || null,
         pdbqt_file: result.output_pdbqt || null,
         input_smiles: ligand.smiles_string
